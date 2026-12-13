@@ -1,0 +1,133 @@
+"""Invited users: a JSON file of scrypt password hashes, and its command line.
+
+    python -m host.users add <name>      prompt for a password and add or replace
+    python -m host.users remove <name>
+    python -m host.users list
+
+The file is read at each login, so a user added here can log in without a
+restart. The hash is for logging in only; nothing a user uploads is hashed
+here.
+"""
+
+import base64
+import getpass
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sys
+import tempfile
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
+SCRYPT_DEFAULT = {"n": 2 ** 15, "r": 8, "p": 1}
+DKLEN = 32
+MAXMEM = 128 * 1024 * 1024
+MIN_PASSWORD = 12
+FORMAT = "cbom-profile-host.users"
+
+
+def _b64(raw):
+    return base64.b64encode(raw).decode("ascii")
+
+
+def hash_password(password, n=None, r=None, p=None, salt=None):
+    n = n or SCRYPT_DEFAULT["n"]
+    r = r or SCRYPT_DEFAULT["r"]
+    p = p or SCRYPT_DEFAULT["p"]
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p,
+                            maxmem=MAXMEM, dklen=DKLEN)
+    return {"scrypt": {"n": n, "r": r, "p": p, "salt": _b64(salt), "hash": _b64(digest)}}
+
+
+def verify(record, password):
+    s = record["scrypt"]
+    salt = base64.b64decode(s["salt"])
+    want = base64.b64decode(s["hash"])
+    got = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=s["n"], r=s["r"], p=s["p"],
+                         maxmem=MAXMEM, dklen=len(want))
+    return hmac.compare_digest(got, want)
+
+
+# Checked when the name is unknown, so that an unknown name and a wrong
+# password take about the same time.
+_DUMMY = hash_password(secrets.token_urlsafe(16))
+
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
+        return {}
+    if data.get("format") != FORMAT:
+        raise ValueError("%s is not a users file" % path)
+    return {name: rec for name, rec in data.get("users", {}).items() if NAME_RE.match(name)}
+
+
+def save(path, users):
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".users-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"format": FORMAT, "users": users}, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def check(path, name, password):
+    """True when the name is invited and the password matches."""
+    users = load(path)
+    record = users.get(name) if isinstance(name, str) else None
+    if record is None:
+        verify(_DUMMY, password)
+        return False
+    return verify(record, password)
+
+
+def main(argv=None):
+    from . import config
+
+    argv = sys.argv[1:] if argv is None else argv
+    path = config.from_env().users_file
+    if argv[:1] == ["list"] and len(argv) == 1:
+        for name in sorted(load(path)):
+            print(name)
+        return 0
+    if len(argv) != 2 or argv[0] not in ("add", "remove"):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    command, name = argv
+    if not NAME_RE.match(name):
+        print("a name is 1 to 32 characters of a-z, 0-9, '.', '_' or '-'", file=sys.stderr)
+        return 2
+    users = load(path)
+    if command == "remove":
+        if users.pop(name, None) is None:
+            print("no such user: %s" % name, file=sys.stderr)
+            return 1
+        save(path, users)
+        return 0
+    first = getpass.getpass("Password for %s: " % name)
+    if len(first) < MIN_PASSWORD:
+        print("a password has at least %d characters" % MIN_PASSWORD, file=sys.stderr)
+        return 1
+    if getpass.getpass("Again: ") != first:
+        print("the two passwords differ", file=sys.stderr)
+        return 1
+    users[name] = hash_password(first)
+    save(path, users)
+    print("saved %s in %s" % (name, path))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

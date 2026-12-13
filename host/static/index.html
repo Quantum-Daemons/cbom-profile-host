@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cbom-profile-host</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>cbom-profile-host</h1>
+  <p>Runs the tools of <a href="https://github.com/pkic/cbom">pkic/cbom</a>, pinned to a
+     commit, on your own CBOM and shows their output as it is. It adds no rules of its own
+     and no advice. It is not endorsed by, or affiliated with, the PKI Consortium.</p>
+</header>
+
+<main>
+<section id="login" hidden>
+  <h2>Log in</h2>
+  <form id="login-form">
+    <label>Name <input name="name" autocomplete="username" required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Log in</button>
+  </form>
+  <p id="login-error" class="error" role="alert"></p>
+</section>
+
+<section id="app" hidden>
+  <p>Logged in as <strong id="who"></strong>. <button id="logout" type="button">Log out</button></p>
+
+  <h2>Tools</h2>
+  <dl id="status"></dl>
+
+  <h2>Run</h2>
+  <form id="run-form">
+    <label>CBOM (CycloneDX 1.6, 1.7 or 2.0, JSON)
+      <input name="cbom" type="file" accept=".json,application/json" required></label>
+    <label>Answers file (JSON, optional)
+      <input name="answers" type="file" accept=".json,application/json"></label>
+    <button type="submit">Run</button>
+  </form>
+  <p id="run-error" class="error" role="alert"></p>
+  <div id="result"></div>
+
+  <h2>History</h2>
+  <p id="retention"></p>
+  <table id="history">
+    <thead><tr><th>Date (UTC)</th><th>SHA-256</th><th>Tool commit</th><th>Tool</th><th>Exit status</th><th>Counts</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p><button id="delete-history" type="button">Delete history</button></p>
+</section>
+</main>
+</body>
+</html>

@@ -1,0 +1,16 @@
+body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 70rem; padding: 1rem; line-height: 1.4; }
+label { display: block; margin: 0.5rem 0; }
+input[type=file] { display: block; max-width: 100%; }
+pre { background: #f4f4f4; padding: 0.5rem; overflow: auto; max-height: 30rem; white-space: pre; }
+.error { color: #a00; }
+dl { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: 0.25rem 1rem; }
+dt { font-weight: bold; }
+dd { margin: 0; overflow-wrap: anywhere; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid #ccc; padding: 0.25rem 0.5rem; text-align: left; vertical-align: top; }
+td.hash { font-family: monospace; overflow-wrap: anywhere; min-width: 12rem; }
+article { border-top: 1px solid #ccc; margin-top: 1rem; }
+@media (max-width: 40rem) {
+  dl { display: block; }
+  dd { margin: 0 0 0.5rem 0; }
+}
