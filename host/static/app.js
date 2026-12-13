@@ -9,6 +9,20 @@ function el(tag, text, cls) {
   return e;
 }
 
+function byId(id) { return document.getElementById(id); }
+
+function list(items) {
+  const ul = el("ul");
+  for (const item of items) ul.append(el("li", item));
+  return ul;
+}
+
+function kv(dl, key, value) {
+  const dd = el("dd");
+  if (value instanceof Node) dd.append(value); else dd.textContent = String(value);
+  dl.append(el("dt", key), dd);
+}
+
 async function api(method, path, body) {
   const opts = { method, credentials: "same-origin", headers: {} };
   if (body !== undefined) {
@@ -22,7 +36,8 @@ async function api(method, path, body) {
 }
 
 function show(id) {
-  for (const s of ["login", "app"]) document.getElementById(s).hidden = s !== id;
+  byId("login").hidden = id !== "login";
+  byId("app").hidden = id !== "app";
 }
 
 function readBase64(file) {
@@ -52,151 +67,261 @@ function download(name, text) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function renderStatus(s) {
-  const dl = document.getElementById("status");
+// ------------------------------------------------------------------ status
+
+function renderSandbox(sb) {
+  const line = byId("sandbox-line");
+  const dl = byId("sandbox");
   dl.replaceChildren();
-  const rows = [
-    ["Tool commit", s.toolCommit],
-    ["Tool files", s.toolFiles.join(", ")],
-    ["Tool files SHA-256", s.toolFilesSha256],
-    ["scanner_to_profile.py", s.scannerToProfile ? "present" : "not in the pinned commit"],
-    ["Network sandbox", s.sandbox.mode + ": " + s.sandbox.detail],
-    ["Limits", "CBOM " + s.limits.cbomBytes + " bytes, answers " + s.limits.answersBytes +
-      " bytes, " + s.limits.stepTimeoutSeconds + " s per tool"],
-  ];
-  for (const [k, v] of rows) { dl.append(el("dt", k), el("dd", v)); }
-  const answers = document.querySelector("#run-form input[name=answers]");
+  const ll = sb.landlock || {};
+  if (sb.mode === "confined") {
+    line.className = "status-line ok";
+    line.textContent = "Confined: each tool runs in its own network namespace and under " +
+      "Landlock ABI " + ll.abi + ".";
+  } else if (sb.mode === "none") {
+    line.className = "status-line warn";
+    line.textContent = "Not confined: CBOM_HOST_ALLOW_NO_SANDBOX=1 is set, so the tools run " +
+      "without the sandbox (no network namespace, no Landlock). For local development only.";
+  } else {
+    line.className = "status-line warn";
+    line.textContent = "The sandbox is not available, so runs are refused.";
+  }
+  if (sb.network) {
+    kv(dl, "Network namespace", (sb.network.ok ? "" : "Not available: ") + sb.network.detail);
+  }
+  if (sb.landlock) {
+    if (ll.ok && sb.mode !== "confined") {
+      kv(dl, "Landlock", "ABI " + ll.abi + ", and the start-up check passed; not used, since " +
+        (sb.mode === "none" ? "the tools run without the sandbox." : "runs are refused."));
+    } else if (ll.ok) {
+      kv(dl, "Landlock", "ABI " + ll.abi);
+      kv(dl, "The tools can read", list(ll.readOnly));
+      kv(dl, "They can write", ll.readWrite);
+      kv(dl, "Denied", list(ll.denies));
+      kv(dl, "Not covered", list(ll.notCovered));
+    } else {
+      kv(dl, "Landlock", "Not available: " + ll.detail);
+    }
+  }
+  if (!sb.network && !sb.landlock) kv(dl, "Detail", sb.detail);
+}
+
+function renderStatus(s) {
+  const dl = byId("status");
+  dl.replaceChildren();
+  kv(dl, "Tool commit", s.toolCommit);
+  kv(dl, "Tool files", s.toolFiles.join(", "));
+  kv(dl, "Tool files SHA-256", s.toolFilesSha256);
+  kv(dl, "scanner_to_profile.py", s.scannerToProfile ? "present" : "not in the pinned commit");
+  kv(dl, "Limits", "CBOM " + s.limits.cbomBytes + " bytes, answers " + s.limits.answersBytes +
+    " bytes, " + s.limits.stepTimeoutSeconds + " s per tool");
+  renderSandbox(s.sandbox);
+
+  const answers = byId("answers-file");
   answers.disabled = !s.scannerToProfile;
   if (!s.scannerToProfile) answers.value = "";
-  document.getElementById("answers-note").textContent = s.scannerToProfile
+  byId("answers-note").textContent = s.scannerToProfile
     ? "Read by scanner_to_profile.py, which makes the profile form of the CBOM."
     : "Not available yet: the pinned pkic/cbom commit has no scanner_to_profile.py to read " +
       "it. Send the CBOM alone.";
-  document.getElementById("who").textContent = s.name;
-  document.getElementById("retention").textContent =
+  byId("cbom-hint").textContent = "CycloneDX 1.6, 1.7 or 2.0, as JSON, at most " +
+    s.limits.cbomBytes + " bytes.";
+  byId("run-button").disabled = s.sandbox.mode === "unavailable";
+  byId("who").textContent = s.name;
+  byId("retention").textContent =
     "Kept for each run: the SHA-256 of the CBOM, the date, the tool commit, and each tool's " +
     "exit status and counts. Entries older than " + s.retentionDays + " days are removed.";
 }
 
+// ------------------------------------------------------------------ report
+
+function outputBlock(article, title, text, label) {
+  article.append(el("h4", title));
+  if (!text) { article.append(el("p", "None.", "none")); return; }
+  const pre = el("pre", text);
+  pre.tabIndex = 0;  // so that it can be scrolled from the keyboard
+  pre.setAttribute("aria-label", label);
+  article.append(pre);
+}
+
 function renderSteps(r) {
-  const out = document.getElementById("result");
+  const head = byId("report-head");
+  head.replaceChildren();
+  kv(head, "SHA-256 of the CBOM", r.sha256);
+  kv(head, "Date (UTC)", r.date);
+  kv(head, "Tool commit", r.toolCommit);
+  const out = byId("report-steps");
   out.replaceChildren();
-  const head = el("dl");
-  head.append(el("dt", "SHA-256"), el("dd", r.sha256), el("dt", "Date (UTC)"), el("dd", r.date),
-    el("dt", "Tool commit"), el("dd", r.toolCommit));
-  out.append(head);
-  for (const s of r.steps) {
-    const a = el("article");
-    const dl = el("dl");
-    dl.append(el("dt", "Tool"), el("dd", s.tool));
-    dl.append(el("dt", "Arguments"), el("dd", s.args.join(" ")));
-    dl.append(el("dt", "Exit status"), el("dd", s.timedOut ? "timed out" : s.exit));
-    if (s.truncated) dl.append(el("dt", "Output"), el("dd", "truncated"));
+  r.steps.forEach((s, i) => {
+    const a = el("article", null, "step");
+    a.append(el("h3", (i + 1) + ". " + s.tool));
+    const dl = el("dl", null, "kv");
+    kv(dl, "Arguments", el("code", s.args.join(" ")));
+    kv(dl, "Exit status", s.timedOut ? "stopped after the step timeout" : s.exit);
+    if (s.truncated) kv(dl, "Output", "cut at the size limit");
     a.append(dl);
-    if (s.stdout) {
-      a.append(el("h4", "Output"), el("pre", s.stdout));
-      const isJson = s.stdout.trimStart().startsWith("{");
-      if (isJson) {
-        const b = el("button", "Download output");
-        b.type = "button";
-        b.addEventListener("click", () => download(s.tool.replace(".py", "") + "-output.json", s.stdout));
-        a.append(b);
-      }
+    outputBlock(a, "Output", s.stdout, "Output of " + s.tool);
+    outputBlock(a, "Errors (stderr)", s.stderr, "Errors of " + s.tool);
+    const actions = el("div", null, "actions");
+    if (s.stdout && s.stdout.trimStart().startsWith("{")) {
+      const b = el("button", "Download the output", "secondary");
+      b.type = "button";
+      b.addEventListener("click", () => download(s.tool.replace(".py", "") + "-output.json",
+                                                 s.stdout));
+      actions.append(b);
     }
-    if (s.stderr) a.append(el("h4", "Output (stderr)"), el("pre", s.stderr));
     if (s.outputFile) {
-      const b = el("button", "Download " + s.outputFile.name);
+      const b = el("button", "Download " + s.outputFile.name, "secondary");
       b.type = "button";
       b.addEventListener("click", () => download(s.outputFile.name, s.outputFile.text));
-      a.append(b);
+      actions.append(b);
     }
+    if (actions.childElementCount) a.append(actions);
     out.append(a);
-  }
+  });
+  byId("report").hidden = false;
 }
+
+// ----------------------------------------------------------------- history
 
 function countsText(step) {
   const parts = [];
   for (const key of ["failedRows", "summary"]) {
     if (step[key]) {
-      parts.push(key + ": " + Object.entries(step[key]).map(([k, v]) => k + " " + v).join(", "));
+      const label = key === "failedRows" ? "failed rows" : "summary";
+      const entries = Object.entries(step[key]);
+      parts.push(label + ": " + (entries.length
+        ? entries.map(([k, v]) => k + " " + v).join(", ") : "empty"));
     }
   }
   return parts.join("; ");
 }
 
+let historyCount = 0;
+
 async function loadHistory() {
   const r = await api("GET", "/api/history");
+  if (r.status === 401) { show("login"); return; }
   const body = document.querySelector("#history tbody");
   body.replaceChildren();
-  if (r.status !== 200) return;
-  for (const e of r.data.entries.slice().reverse()) {
-    e.steps.forEach((s, i) => {
-      const tr = el("tr");
-      if (i === 0) {
-        for (const [v, cls] of [[e.date], [e.sha256, "hash"], [e.toolCommit, "hash"]]) {
-          const td = el("td", v, cls);
-          td.rowSpan = e.steps.length;
-          tr.append(td);
-        }
-      }
-      tr.append(el("td", s.tool), el("td", s.exit === undefined ? "" : s.exit), el("td", countsText(s)));
-      body.append(tr);
-    });
+  const entries = r.status === 200 ? r.data.entries.slice().reverse() : [];
+  historyCount = entries.length;
+  for (const e of entries) {
+    const tr = el("tr");
+    const cells = [["Date (UTC)", e.date, "date"], ["SHA-256 of the CBOM", e.sha256, "mono"],
+                   ["Tool commit", e.toolCommit, "mono"]];
+    for (const [label, v, cls] of cells) {
+      const td = el("td", v, cls);
+      td.setAttribute("data-label", label);
+      tr.append(td);
+    }
+    const td = el("td");
+    td.setAttribute("data-label", "Exit status and counts, by tool");
+    td.append(list(e.steps.map((s) => {
+      const counts = countsText(s);
+      return s.tool + ": exit " + (s.exit === undefined ? "none" : s.exit) +
+        (counts ? "; " + counts : "");
+    })));
+    tr.append(td);
+    body.append(tr);
   }
+  byId("history").hidden = entries.length === 0;
+  byId("history-empty").hidden = entries.length !== 0;
+  byId("delete-history").disabled = entries.length === 0;
 }
+
+function closeConfirm() {
+  byId("delete-confirm").hidden = true;
+}
+
+// ------------------------------------------------------------------- start
 
 async function start() {
   const r = await api("GET", "/api/status");
-  if (r.status === 401) { show("login"); return; }
-  if (r.status !== 200) { show("login"); return; }
+  if (r.status !== 200) { show("login"); byId("login-name").focus(); return; }
   renderStatus(r.data);
   show("app");
   await loadHistory();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  document.getElementById("login-form").addEventListener("submit", async (ev) => {
+  byId("login-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const f = ev.target;
     const r = await api("POST", "/auth/login", { name: f.name.value, password: f.password.value });
     f.password.value = "";
-    const msg = document.getElementById("login-error");
-    if (r.status === 200) { msg.textContent = ""; await start(); }
+    const msg = byId("login-error");
+    if (r.status === 200) { msg.textContent = ""; await start(); byId("main").focus(); }
     else { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); }
   });
 
-  document.getElementById("logout").addEventListener("click", async () => {
+  byId("logout").addEventListener("click", async () => {
     await api("POST", "/auth/logout");
-    document.getElementById("result").replaceChildren();
+    byId("report-steps").replaceChildren();
+    byId("report").hidden = true;
+    document.querySelector("#history tbody").replaceChildren();
+    closeConfirm();
     show("login");
+    byId("login-name").focus();
   });
 
-  document.getElementById("run-form").addEventListener("submit", async (ev) => {
+  byId("run-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const f = ev.target;
-    const msg = document.getElementById("run-error");
-    const button = f.querySelector("button");
+    const msg = byId("run-error");
+    const status = byId("run-status");
+    const button = byId("run-button");
     msg.textContent = "";
+    status.textContent = "Running the tools…";
     button.disabled = true;
     try {
       const cbom = await readBase64(f.cbom.files[0]);
       const answers = !f.answers.disabled && f.answers.files.length
         ? await readBase64(f.answers.files[0]) : null;
       const r = await api("POST", "/api/evaluate", { cbom, answers });
-      if (r.status === 200) { renderSteps(r.data); await loadHistory(); }
-      else if (r.status === 401) { show("login"); }
-      else { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); }
+      if (r.status === 200) {
+        renderSteps(r.data);
+        status.textContent = "Done: " + r.data.steps.length + " tool runs. The report is below.";
+        await loadHistory();
+        byId("report-h").focus();
+      } else if (r.status === 401) {
+        status.textContent = "";
+        show("login");
+      } else {
+        status.textContent = "";
+        msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status);
+      }
     } catch (e) {
+      status.textContent = "";
       msg.textContent = String(e);
     } finally {
       button.disabled = false;
     }
   });
 
-  document.getElementById("delete-history").addEventListener("click", async () => {
-    if (!window.confirm("Delete your whole history?")) return;
-    await api("DELETE", "/api/history");
+  byId("delete-history").addEventListener("click", () => {
+    byId("delete-question").textContent = "Delete all " + historyCount + " entries of your " +
+      "history? This cannot be undone.";
+    byId("history-status").textContent = "";
+    byId("delete-confirm").hidden = false;
+    byId("delete-no").focus();
+  });
+
+  byId("delete-no").addEventListener("click", () => {
+    closeConfirm();
+    byId("delete-history").focus();
+  });
+
+  byId("delete-yes").addEventListener("click", async () => {
+    const r = await api("DELETE", "/api/history");
+    closeConfirm();
+    if (r.status === 200) {
+      byId("history-status").textContent = "Deleted " + r.data.deleted + " entries.";
+    } else {
+      byId("history-status").textContent = (r.data && r.data.error) || ("HTTP " + r.status);
+    }
     await loadHistory();
+    byId("history-h").focus();
   });
 
   start();

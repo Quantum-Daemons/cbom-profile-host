@@ -39,7 +39,8 @@ log = logging.getLogger("cbom-profile-host")
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 PAGES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
-         "/static/app.css": ("app.css", "text/css; charset=utf-8")}
+         "/static/app.css": ("app.css", "text/css; charset=utf-8"),
+         "/static/flow.svg": ("flow.svg", "image/svg+xml; charset=utf-8")}
 SPEC_VERSIONS = ("1.6", "1.7", "2.0")
 CSP = "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 COMMON_HEADERS = [
