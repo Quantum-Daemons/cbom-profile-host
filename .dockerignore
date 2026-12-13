@@ -1,0 +1,10 @@
+*
+!LICENSE
+!NOTICE
+!README.md
+!host/
+!submodules/pkic-cbom/LICENSE
+!submodules/pkic-cbom/docs/methodology/*.py
+!submodules/pkic-cbom/docs/methodology/*.json
+!submodules/pkic-cbom/docs/methodology/policies/
+**/__pycache__
