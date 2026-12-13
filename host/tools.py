@@ -489,6 +489,9 @@ def run_pipeline(toolset, sandbox, cbom_bytes, spec_version, answers_bytes, date
 
     The uploaded CBOM and answers are written only to a temporary directory,
     which is removed before this function returns."""
+    if answers_bytes is not None and not toolset.has_scanner:
+        raise ValueError("an answers file needs scanner_to_profile.py, which the pinned "
+                         "commit does not have")
     steps = []
     work = tempfile.mkdtemp(prefix="run-", dir=tmp_root or None)
     try:  # mkdtemp makes the directory readable by this user only
@@ -514,17 +517,14 @@ def run_pipeline(toolset, sandbox, cbom_bytes, spec_version, answers_bytes, date
             doc = "cbom-2.0.json"
 
         if answers_bytes is not None:
-            if toolset.has_scanner:
-                with open(os.path.join(work, "answers.json"), "wb") as fh:
-                    fh.write(answers_bytes)
-                # Its exit status is the validator's: 0 conforms, 1 does not.
-                r = step(SCANNER, [doc, "answers.json", "cbom-profile.json"], "cbom-profile.json",
-                         output_on=(0, 1))
-                if r["exit"] not in (0, 1):
-                    return steps
-                doc = "cbom-profile.json"
-            else:
-                steps.append({"tool": SCANNER, "notRun": "not in the pinned commit"})
+            with open(os.path.join(work, "answers.json"), "wb") as fh:
+                fh.write(answers_bytes)
+            # Its exit status is the validator's: 0 conforms, 1 does not.
+            r = step(SCANNER, [doc, "answers.json", "cbom-profile.json"], "cbom-profile.json",
+                     output_on=(0, 1))
+            if r["exit"] not in (0, 1):
+                return steps
+            doc = "cbom-profile.json"
 
         profile, policy = toolset.path(PROFILE), toolset.path(POLICY)
         step(VALIDATE, [doc, profile, "--as-of", date])
@@ -541,8 +541,6 @@ def history_steps(steps):
     the result's own summary for the policy evaluator)."""
     out = []
     for s in steps:
-        if "notRun" in s:
-            continue
         json_report = "--json" in s.get("args", [])
         if s["tool"] == VALIDATE and not json_report:
             continue  # the same run as the --json one, printed as text

@@ -65,6 +65,13 @@ function renderStatus(s) {
       " bytes, " + s.limits.stepTimeoutSeconds + " s per tool"],
   ];
   for (const [k, v] of rows) { dl.append(el("dt", k), el("dd", v)); }
+  const answers = document.querySelector("#run-form input[name=answers]");
+  answers.disabled = !s.scannerToProfile;
+  if (!s.scannerToProfile) answers.value = "";
+  document.getElementById("answers-note").textContent = s.scannerToProfile
+    ? "Read by scanner_to_profile.py, which makes the profile form of the CBOM."
+    : "Not available yet: the pinned pkic/cbom commit has no scanner_to_profile.py to read " +
+      "it. Send the CBOM alone.";
   document.getElementById("who").textContent = s.name;
   document.getElementById("retention").textContent =
     "Kept for each run: the SHA-256 of the CBOM, the date, the tool commit, and each tool's " +
@@ -82,12 +89,6 @@ function renderSteps(r) {
     const a = el("article");
     const dl = el("dl");
     dl.append(el("dt", "Tool"), el("dd", s.tool));
-    if (s.notRun) {
-      dl.append(el("dt", "Not run"), el("dd", s.notRun));
-      a.append(dl);
-      out.append(a);
-      continue;
-    }
     dl.append(el("dt", "Arguments"), el("dd", s.args.join(" ")));
     dl.append(el("dt", "Exit status"), el("dd", s.timedOut ? "timed out" : s.exit));
     if (s.truncated) dl.append(el("dt", "Output"), el("dd", "truncated"));
@@ -179,7 +180,8 @@ document.addEventListener("DOMContentLoaded", () => {
     button.disabled = true;
     try {
       const cbom = await readBase64(f.cbom.files[0]);
-      const answers = f.answers.files.length ? await readBase64(f.answers.files[0]) : null;
+      const answers = !f.answers.disabled && f.answers.files.length
+        ? await readBase64(f.answers.files[0]) : null;
       const r = await api("POST", "/api/evaluate", { cbom, answers });
       if (r.status === 200) { renderSteps(r.data); await loadHistory(); }
       else if (r.status === 401) { show("login"); }

@@ -6,6 +6,8 @@
     POST   /auth/logout
     GET    /api/status       tool commit, converter, sandbox, limits
     POST   /api/evaluate     {"cbom": <base64>, "answers": <base64> | null}
+                             (answers only when the pinned commit has
+                             scanner_to_profile.py)
     GET    /api/history      this user's history
     DELETE /api/history      delete this user's history
 
@@ -54,6 +56,10 @@ STATUS_TEXT = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidd
                413: "Content Too Large", 415: "Unsupported Media Type",
                422: "Unprocessable Content", 429: "Too Many Requests",
                500: "Internal Server Error", 503: "Service Unavailable"}
+
+
+ANSWERS_NOT_YET = ("the answers file cannot be used yet: the pinned pkic/cbom commit has no "
+                   "scanner_to_profile.py to read it. Send the CBOM alone.")
 
 
 class HTTPError(Exception):
@@ -250,6 +256,8 @@ class App:
         body = self._body(environ, self.cfg.max_body_bytes)
         if set(body) - {"cbom", "answers"} or "cbom" not in body:
             raise HTTPError(400, "send {\"cbom\": ..., \"answers\": ... or null}")
+        if body.get("answers") is not None and not self.toolset.has_scanner:
+            raise HTTPError(400, ANSWERS_NOT_YET)
         cbom_raw, cbom = self._decode(body["cbom"], self.cfg.max_cbom_bytes, "the CBOM")
         if "CycloneDX" not in (cbom.get("bomFormat"), cbom.get("specFormat")):
             raise HTTPError(422, "the CBOM is not a CycloneDX document")

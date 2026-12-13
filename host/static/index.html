@@ -37,7 +37,9 @@
     <label>CBOM (CycloneDX 1.6, 1.7 or 2.0, JSON)
       <input name="cbom" type="file" accept=".json,application/json" required></label>
     <label>Answers file (JSON, optional)
-      <input name="answers" type="file" accept=".json,application/json"></label>
+      <input name="answers" type="file" accept=".json,application/json"
+             aria-describedby="answers-note"></label>
+    <p id="answers-note"></p>
     <button type="submit">Run</button>
   </form>
   <p id="run-error" class="error" role="alert"></p>

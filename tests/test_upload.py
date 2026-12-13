@@ -28,6 +28,10 @@ class UploadLimitTests(ServerCase):
         patcher = mock.patch.object(tools, "run_pipeline", side_effect=AssertionError("ran"))
         patcher.start()
         self.addCleanup(patcher.stop)
+        # The answers file's own checks apply once the converter is there.
+        patcher = mock.patch.object(self.app.toolset, "has_scanner", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def post(self, body=None, **kw):
         return self.request("POST", "/api/evaluate", body, cookie=self.cookie, **kw)
@@ -78,6 +82,12 @@ class UploadLimitTests(ServerCase):
             with self.subTest(version=version):
                 self.assertRefused(422, self.post({"cbom": b64(doc(specVersion=version)),
                                                    "answers": None}))
+
+    def test_answers_without_the_converter_are_refused_first(self):
+        with mock.patch.object(self.app.toolset, "has_scanner", False):
+            status, _, data = self.post({"cbom": b64(doc()), "answers": b64(b"{}")})
+        self.assertEqual(status, 400)
+        self.assertIn("cannot be used yet", data["error"])
 
     def test_get_is_not_a_run(self):
         self.assertEqual(self.request("GET", "/api/evaluate", cookie=self.cookie)[0], 405)
