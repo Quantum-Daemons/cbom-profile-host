@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 640" width="360" height="640" role="img" aria-labelledby="flow-title flow-desc" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14" fill="#111111">
+  <title id="flow-title">What a run does</title>
+  <desc id="flow-desc">Upload a CBOM. If it is CycloneDX 1.6 or 1.7, cdx17_to_20.py converts it to 2.0. If an answers file is sent and the pinned commit has scanner_to_profile.py, it makes the profile form. validate_cbom.py validates the document against the profile. evaluate_policy.py evaluates the transition policy. Each tool runs with no network and under Landlock. The run's temporary directory is then deleted; the history keeps the SHA-256 of the CBOM, the date, the tool commit, each tool's exit status and the counts of findings.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1f2937"/>
+    </marker>
+  </defs>
+
+  <!-- 1. Upload -->
+  <rect x="20" y="8" width="320" height="56" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="2"/>
+  <text x="180" y="32" text-anchor="middle" font-weight="700">Upload your CBOM</text>
+  <text x="180" y="52" text-anchor="middle">CycloneDX 1.6, 1.7 or 2.0, JSON</text>
+  <line x1="180" y1="64" x2="180" y2="100" stroke="#1f2937" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- The tools, each in the sandbox -->
+  <rect x="8" y="104" width="344" height="388" rx="8" fill="#eef2f7" stroke="#4b5563" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="20" y="124" font-size="13" fill="#374151">Each tool: no network, Landlock</text>
+
+  <!-- 2. Convert -->
+  <rect x="20" y="134" width="320" height="60" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="2" stroke-dasharray="7 4"/>
+  <text x="180" y="158" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-weight="700">cdx17_to_20.py</text>
+  <text x="180" y="180" text-anchor="middle">Convert 1.x to 2.0 (only for 1.6, 1.7)</text>
+  <line x1="180" y1="194" x2="180" y2="214" stroke="#1f2937" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- 3. Answers to profile form -->
+  <rect x="20" y="218" width="320" height="78" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="2" stroke-dasharray="7 4"/>
+  <text x="180" y="242" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-weight="700">scanner_to_profile.py</text>
+  <text x="180" y="264" text-anchor="middle">Answers file to the profile form</text>
+  <text x="180" y="284" text-anchor="middle">(when the pinned commit has it)</text>
+  <line x1="180" y1="296" x2="180" y2="316" stroke="#1f2937" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- 4. Validate -->
+  <rect x="20" y="320" width="320" height="60" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="2"/>
+  <text x="180" y="344" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-weight="700">validate_cbom.py</text>
+  <text x="180" y="366" text-anchor="middle">Validate against the profile</text>
+  <line x1="180" y1="380" x2="180" y2="400" stroke="#1f2937" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- 5. Evaluate -->
+  <rect x="20" y="404" width="320" height="60" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="2"/>
+  <text x="180" y="428" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-weight="700">evaluate_policy.py</text>
+  <text x="180" y="450" text-anchor="middle">Evaluate the transition policy</text>
+  <line x1="180" y1="492" x2="180" y2="520" stroke="#1f2937" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="180" y1="464" x2="180" y2="492" stroke="#1f2937" stroke-width="2"/>
+
+  <!-- 6. Afterwards -->
+  <rect x="20" y="524" width="320" height="108" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="2"/>
+  <text x="180" y="548" text-anchor="middle" font-weight="700">Temporary directory deleted</text>
+  <text x="180" y="572" text-anchor="middle">The history keeps the CBOM's SHA-256,</text>
+  <text x="180" y="592" text-anchor="middle">the date, the tool commit, each</text>
+  <text x="180" y="612" text-anchor="middle">tool's exit status and the counts</text>
+
+</svg>

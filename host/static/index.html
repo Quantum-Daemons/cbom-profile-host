@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cbom-profile-host</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header>
+  <h1>cbom-profile-host</h1>
+  <p>Runs the tools of <a href="https://github.com/pkic/cbom">pkic/cbom</a>, pinned to a
+     commit, on your own CBOM and shows their output as it is. It adds no rules of its own
+     and no advice. It is not endorsed by, or affiliated with, the PKI Consortium.</p>
+</header>
+
+<main id="main" tabindex="-1">
+<section id="login" aria-labelledby="login-h" hidden>
+  <h2 id="login-h">Log in</h2>
+  <form id="login-form" class="stack">
+    <div class="field">
+      <label for="login-name">Name</label>
+      <input id="login-name" name="name" autocomplete="username" autocapitalize="none"
+             spellcheck="false" required>
+    </div>
+    <div class="field">
+      <label for="login-password">Password</label>
+      <input id="login-password" name="password" type="password"
+             autocomplete="current-password" required>
+    </div>
+    <div><button type="submit" class="primary">Log in</button></div>
+  </form>
+  <p id="login-error" class="error" role="alert"></p>
+</section>
+
+<div id="app" hidden>
+  <div class="bar">
+    <p>Logged in as <strong id="who"></strong></p>
+    <button id="logout" type="button" class="secondary">Log out</button>
+  </div>
+
+  <section aria-labelledby="flow-h">
+    <h2 id="flow-h">What a run does</h2>
+    <figure class="flow">
+      <img src="/static/flow.svg" alt="" width="360" height="640">
+      <figcaption>
+        <ol>
+          <li>You upload a CycloneDX CBOM (1.6, 1.7 or 2.0, JSON).</li>
+          <li><code>cdx17_to_20.py</code> converts a 1.6 or 1.7 document to 2.0 (only for
+              1.x).</li>
+          <li><code>scanner_to_profile.py</code> turns the answers file into the profile form
+              of the document (only with an answers file, and only when the pinned commit has
+              the tool).</li>
+          <li><code>validate_cbom.py</code> validates the document against the profile.</li>
+          <li><code>evaluate_policy.py</code> evaluates the algorithm transition policy.</li>
+          <li>The run's temporary directory, with your files, is deleted. The history keeps
+              the CBOM's SHA-256, the date, the tool commit, each tool's exit status and the
+              counts of findings.</li>
+        </ol>
+        <p class="hint">Each tool runs in the sandbox described below. Steps drawn with a
+           dashed border run only in some cases.</p>
+      </figcaption>
+    </figure>
+  </section>
+
+  <section aria-labelledby="sandbox-h">
+    <h2 id="sandbox-h">Sandbox</h2>
+    <p id="sandbox-line" class="status-line"></p>
+    <dl id="sandbox" class="kv"></dl>
+  </section>
+
+  <section aria-labelledby="tools-h">
+    <h2 id="tools-h">Tools</h2>
+    <dl id="status" class="kv"></dl>
+  </section>
+
+  <section aria-labelledby="run-h">
+    <h2 id="run-h">Run</h2>
+    <form id="run-form" class="stack">
+      <div class="field">
+        <label for="cbom-file">CBOM</label>
+        <p id="cbom-hint" class="hint">CycloneDX 1.6, 1.7 or 2.0, as JSON.</p>
+        <input id="cbom-file" name="cbom" type="file" accept=".json,application/json" required
+               aria-describedby="cbom-hint">
+      </div>
+      <div class="field">
+        <label for="answers-file">Answers file (optional)</label>
+        <p id="answers-note" class="hint"></p>
+        <input id="answers-file" name="answers" type="file" accept=".json,application/json"
+               aria-describedby="answers-note">
+      </div>
+      <div><button id="run-button" type="submit" class="primary">Run the tools</button></div>
+    </form>
+    <p id="run-status" role="status"></p>
+    <p id="run-error" class="error" role="alert"></p>
+  </section>
+
+  <section id="report" aria-labelledby="report-h" hidden>
+    <h2 id="report-h" tabindex="-1">Report</h2>
+    <dl id="report-head" class="kv"></dl>
+    <div id="report-steps"></div>
+  </section>
+
+  <section aria-labelledby="history-h">
+    <h2 id="history-h" tabindex="-1">History</h2>
+    <p id="retention"></p>
+    <p id="history-empty">No runs yet.</p>
+    <table id="history" hidden>
+      <caption class="visually-hidden">Your runs, newest first</caption>
+      <thead>
+        <tr><th scope="col">Date (UTC)</th><th scope="col">SHA-256 of the CBOM</th>
+            <th scope="col">Tool commit</th><th scope="col">Exit status and counts, by tool</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <div class="actions">
+      <button id="delete-history" type="button" class="danger" disabled>Delete history</button>
+    </div>
+    <div id="delete-confirm" class="confirm" role="group" aria-labelledby="delete-question" hidden>
+      <p id="delete-question"></p>
+      <div class="actions">
+        <button id="delete-yes" type="button" class="danger">Delete</button>
+        <button id="delete-no" type="button" class="secondary">Cancel</button>
+      </div>
+    </div>
+    <p id="history-status" role="status"></p>
+  </section>
+</div>
+</main>
+</body>
+</html>

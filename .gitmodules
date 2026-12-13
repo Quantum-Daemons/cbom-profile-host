@@ -1,0 +1,4 @@
+[submodule "submodules/pkic-cbom"]
+	path = submodules/pkic-cbom
+	url = https://github.com/pkic/cbom
+	shallow = true
