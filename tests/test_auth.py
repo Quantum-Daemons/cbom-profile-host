@@ -1,0 +1,159 @@
+import contextlib
+import io
+import os
+import stat
+import tempfile
+import unittest
+from unittest import mock
+
+import helpers
+from helpers import NAME, PASSWORD, ServerCase
+
+from host import users
+
+API_ROUTES = [("GET", "/api/status"), ("POST", "/api/evaluate"), ("GET", "/api/history"),
+              ("DELETE", "/api/history"), ("GET", "/api/unknown"), ("PUT", "/api/history")]
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class LoginTests(ServerCase):
+    sandbox_factory = staticmethod(lambda: helpers.FakeSandbox())
+
+    def test_every_api_route_needs_a_session(self):
+        for method, path in API_ROUTES:
+            for cookie in (None, "session=not-a-real-token"):
+                with self.subTest(method=method, path=path, cookie=cookie):
+                    body = {"cbom": helpers.b64(helpers.CBOM_20)} if method == "POST" else None
+                    status, _, data = self.request(method, path, body, cookie=cookie)
+                    self.assertEqual(status, 401)
+                    self.assertEqual(data, {"error": "log in first"})
+
+    def test_wrong_password_is_refused(self):
+        status, headers, _ = self.request("POST", "/auth/login",
+                                          {"name": NAME, "password": PASSWORD + "x"})
+        self.assertEqual(status, 401)
+        self.assertNotIn("Set-Cookie", headers)
+
+    def test_unknown_name_is_refused(self):
+        status, _, _ = self.request("POST", "/auth/login", {"name": "nobody", "password": PASSWORD})
+        self.assertEqual(status, 401)
+
+    def test_login_sets_a_strict_http_only_cookie(self):
+        status, headers, data = self.request("POST", "/auth/login",
+                                             {"name": NAME, "password": PASSWORD})
+        self.assertEqual((status, data), (200, {"name": NAME}))
+        cookie = headers["Set-Cookie"]
+        self.assertTrue(cookie.startswith("session="))
+        for part in ("HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(part, cookie)
+        self.assertNotIn("Secure", cookie)  # off in this test's configuration
+        token = cookie.split(";", 1)[0].split("=", 1)[1]
+        self.assertGreaterEqual(len(token), 40)
+        status, _, data = self.request("GET", "/api/status", cookie=cookie.split(";", 1)[0])
+        self.assertEqual((status, data["name"]), (200, NAME))
+
+    def test_logout_ends_the_session(self):
+        cookie = self.login()
+        self.assertEqual(self.request("POST", "/auth/logout", {}, cookie=cookie)[0], 200)
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+
+    def test_too_many_failures_lock_the_name(self):
+        for _ in range(5):
+            self.assertEqual(self.request("POST", "/auth/login",
+                                          {"name": NAME, "password": "wrong"})[0], 401)
+        status, _, _ = self.request("POST", "/auth/login", {"name": NAME, "password": PASSWORD})
+        self.assertEqual(status, 429)
+
+    def test_a_cross_site_request_is_refused(self):
+        status, _, _ = self.request("POST", "/auth/login", {"name": NAME, "password": PASSWORD},
+                                    headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(status, 403)
+
+    def test_the_page_is_served_with_a_strict_policy(self):
+        status, headers, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("default-src 'self'", headers["Content-Security-Policy"])
+        self.assertIn(b"<script src=\"/static/app.js\"", body)
+        self.assertNotIn(b"<script>", body)  # no inline script
+        self.assertEqual(self.request("GET", "/healthz")[0], 200)
+
+
+class SessionExpiryTests(ServerCase):
+    sandbox_factory = staticmethod(lambda: helpers.FakeSandbox())
+
+    def make_app(self, cfg, clock=None):
+        self.clock = Clock()
+        return super().make_app(cfg, clock=self.clock)
+
+    def test_an_idle_session_expires(self):
+        cookie = self.login()
+        self.clock.now += self.cfg.session_idle_seconds - 1
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 200)
+        self.clock.now += self.cfg.session_idle_seconds + 1
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+
+    def test_a_session_ends_after_its_maximum_age(self):
+        cookie = self.login()
+        for _ in range(self.cfg.session_max_seconds // (self.cfg.session_idle_seconds - 60) + 1):
+            self.clock.now += self.cfg.session_idle_seconds - 60
+            self.request("GET", "/api/status", cookie=cookie)
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+
+
+class SecureCookieTests(ServerCase):
+    sandbox_factory = staticmethod(lambda: helpers.FakeSandbox())
+    config_overrides = {"cookie_secure": True}
+
+    def test_secure_cookie_uses_the_host_prefix(self):
+        status, headers, _ = self.request("POST", "/auth/login",
+                                          {"name": NAME, "password": PASSWORD})
+        self.assertEqual(status, 200)
+        cookie = headers["Set-Cookie"]
+        self.assertTrue(cookie.startswith("__Host-session="))
+        self.assertIn("Secure", cookie)
+
+
+class PasswordFileTests(unittest.TestCase):
+    def test_hashes_are_salted_and_checked_in_constant_time(self):
+        a = users.hash_password("same password here", n=2 ** 12)
+        b = users.hash_password("same password here", n=2 ** 12)
+        self.assertNotEqual(a["scrypt"]["salt"], b["scrypt"]["salt"])
+        self.assertNotEqual(a["scrypt"]["hash"], b["scrypt"]["hash"])
+        self.assertTrue(users.verify(a, "same password here"))
+        self.assertFalse(users.verify(a, "same password herE"))
+        with mock.patch("hmac.compare_digest", wraps=users.hmac.compare_digest) as cmp:
+            users.verify(a, "x")
+        cmp.assert_called_once()
+
+    def test_the_command_line_writes_a_private_users_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "users.json")
+            env = {"CBOM_HOST_USERS_FILE": path}
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch("getpass.getpass", side_effect=["twelve chars ok", "twelve chars ok"]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(users.main(["add", "alice"]), 0)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            text = helpers.read_text(path)
+            self.assertNotIn("twelve chars ok", text)
+            self.assertTrue(users.check(path, "alice", "twelve chars ok"))
+            self.assertFalse(users.check(path, "alice", "twelve chars no"))
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch("getpass.getpass", side_effect=["short", "short"]), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(users.main(["add", "bob"]), 1)
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(users.main(["add", "Bad Name"]), 2)
+                self.assertEqual(users.main(["remove", "alice"]), 0)
+            self.assertFalse(users.check(path, "alice", "twelve chars ok"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,358 @@
+{
+  "specFormat": "CycloneDX",
+  "specVersion": "2.0",
+  "serialNumber": "urn:uuid:12fb867d-20e8-40ef-bc1e-3e9343c9f3b0",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-29T12:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "bom-ref": "tool/cbom",
+          "name": "pqcqkd-webui-frontend CBOM writer",
+          "description": "src/lib/cbom/cbom.ts, run in this browser"
+        }
+      ]
+    }
+  },
+  "inventories": [
+    {
+      "bom-ref": "inventory:subject",
+      "subject": {
+        "type": "application",
+        "bom-ref": "application/pki-lab",
+        "name": "PKI Lab (/pki)",
+        "description": "A page of the pqc-qkd-hybrid WebUI, run in this browser tab: a simulation, not the running stack. Its keys were made here from fresh random bytes and kept nowhere. It made a root of ML-DSA-44 and an end entity of ML-DSA-44 it signed; its own code puts composite signatures together (RFC 10073) and checks the chain",
+        "parties": [
+          {
+            "bom-ref": "party:document-author",
+            "roles": [
+              {
+                "role": "author"
+              }
+            ],
+            "organization": {
+              "name": "document author"
+            }
+          }
+        ]
+      },
+      "components": [
+        {
+          "type": "cryptographic-asset",
+          "bom-ref": "algorithm/ML-DSA-44",
+          "name": "ML-DSA-44",
+          "description": "FIPS 204",
+          "cryptoProperties": {
+            "assetType": "algorithm",
+            "algorithmProperties": {
+              "primitive": "signature",
+              "algorithmFamily": "ML-DSA",
+              "parameterSetIdentifier": "44",
+              "nistQuantumSecurityLevel": 2,
+              "executionEnvironment": "software-plain-ram",
+              "cryptoFunctions": [
+                "keygen",
+                "sign",
+                "verify"
+              ]
+            },
+            "oid": "2.16.840.1.101.3.4.3.17"
+          },
+          "evidence": {
+            "identity": [
+              {
+                "field": "name",
+                "confidence": 1,
+                "concludedValue": "ML-DSA-44",
+                "methods": [
+                  {
+                    "technique": "instrumentation",
+                    "confidence": 1,
+                    "value": "called by the lab's code in this tab: keygen, sign, verify"
+                  }
+                ],
+                "tools": [
+                  "tool/cbom"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "cryptographic-asset",
+          "bom-ref": "algorithm/SHA-256",
+          "name": "SHA-256",
+          "cryptoProperties": {
+            "assetType": "algorithm",
+            "algorithmProperties": {
+              "primitive": "hash",
+              "algorithmFamily": "SHA-2",
+              "parameterSetIdentifier": "256",
+              "executionEnvironment": "software-plain-ram",
+              "cryptoFunctions": [
+                "digest"
+              ]
+            },
+            "oid": "2.16.840.1.101.3.4.2.1"
+          },
+          "evidence": {
+            "identity": [
+              {
+                "field": "name",
+                "confidence": 1,
+                "concludedValue": "SHA-256",
+                "methods": [
+                  {
+                    "technique": "instrumentation",
+                    "confidence": 1,
+                    "value": "called by the lab's code in this tab: digest"
+                  }
+                ],
+                "tools": [
+                  "tool/cbom"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "cryptographic-asset",
+          "bom-ref": "public-key/root",
+          "name": "ML-DSA-44 public key of the root",
+          "cryptoProperties": {
+            "assetType": "related-crypto-material",
+            "relatedCryptoMaterialProperties": {
+              "type": "public-key",
+              "id": "14a714c9583a1329e2215d6c4710a30a6cb77405",
+              "fingerprint": {
+                "alg": "SHA-256",
+                "content": "bd3accd5f55af2515ffc89e1c2e3d7ef6bad91fad2f04b65ae09f5307f9219b1"
+              },
+              "relatedCryptographicAssets": [
+                {
+                  "type": "algorithm",
+                  "ref": "algorithm/ML-DSA-44"
+                }
+              ]
+            },
+            "oid": "2.16.840.1.101.3.4.3.17"
+          }
+        },
+        {
+          "type": "cryptographic-asset",
+          "bom-ref": "public-key/end-entity",
+          "name": "ML-DSA-44 public key of the end entity",
+          "cryptoProperties": {
+            "assetType": "related-crypto-material",
+            "relatedCryptoMaterialProperties": {
+              "type": "public-key",
+              "id": "ac3d9ee67933b16a4cd4ee186a22f2e824fcddf2",
+              "fingerprint": {
+                "alg": "SHA-256",
+                "content": "50e3377403bc235e0b5362b316d0ab4281cdbcbddcaee4fe6af730f1ba115ee8"
+              },
+              "relatedCryptographicAssets": [
+                {
+                  "type": "algorithm",
+                  "ref": "algorithm/ML-DSA-44"
+                }
+              ]
+            },
+            "oid": "2.16.840.1.101.3.4.3.17"
+          }
+        },
+        {
+          "type": "cryptographic-asset",
+          "bom-ref": "certificate/root",
+          "name": "Lab root (simulated)",
+          "cryptoProperties": {
+            "assetType": "certificate",
+            "certificateProperties": {
+              "serialNumber": "2B1130A157F5843BE1CB01215C4EB62B",
+              "subjectName": "CN=Lab root (simulated),O=PQC-QKD Hybrid PoC lab",
+              "issuerName": "CN=Lab root (simulated),O=PQC-QKD Hybrid PoC lab",
+              "notValidBefore": "2026-11-29T11:59:00Z",
+              "notValidAfter": "2027-11-29T12:00:00Z",
+              "certificateFormat": "X.509",
+              "certificateFileExtension": "pem",
+              "certificateExtensions": [
+                {
+                  "commonExtensionName": "basicConstraints",
+                  "commonExtensionValue": "critical, CA:TRUE"
+                },
+                {
+                  "commonExtensionName": "keyUsage",
+                  "commonExtensionValue": "critical, Certificate Sign, CRL Sign"
+                },
+                {
+                  "commonExtensionName": "subjectKeyIdentifier",
+                  "commonExtensionValue": "14:A7:14:C9:58:3A:13:29:E2:21:5D:6C:47:10:A3:0A:6C:B7:74:05"
+                }
+              ],
+              "relatedCryptographicAssets": [
+                {
+                  "type": "algorithm",
+                  "ref": "algorithm/ML-DSA-44"
+                },
+                {
+                  "type": "publicKey",
+                  "ref": "public-key/root"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "cryptographic-asset",
+          "bom-ref": "certificate/end-entity",
+          "name": "Lab end entity (simulated)",
+          "cryptoProperties": {
+            "assetType": "certificate",
+            "certificateProperties": {
+              "serialNumber": "6F3404043914CCA8D02E80F2AE0D2B35",
+              "subjectName": "CN=Lab end entity (simulated),O=PQC-QKD Hybrid PoC lab",
+              "issuerName": "CN=Lab root (simulated),O=PQC-QKD Hybrid PoC lab",
+              "notValidBefore": "2026-11-29T11:59:00Z",
+              "notValidAfter": "2026-12-29T12:00:00Z",
+              "certificateFormat": "X.509",
+              "certificateFileExtension": "pem",
+              "certificateExtensions": [
+                {
+                  "commonExtensionName": "basicConstraints",
+                  "commonExtensionValue": "critical, CA:FALSE"
+                },
+                {
+                  "commonExtensionName": "keyUsage",
+                  "commonExtensionValue": "critical, Digital Signature"
+                },
+                {
+                  "commonExtensionName": "subjectKeyIdentifier",
+                  "commonExtensionValue": "AC:3D:9E:E6:79:33:B1:6A:4C:D4:EE:18:6A:22:F2:E8:24:FC:DD:F2"
+                },
+                {
+                  "commonExtensionName": "authorityKeyIdentifier",
+                  "commonExtensionValue": "keyid:14:A7:14:C9:58:3A:13:29:E2:21:5D:6C:47:10:A3:0A:6C:B7:74:05"
+                }
+              ],
+              "relatedCryptographicAssets": [
+                {
+                  "type": "algorithm",
+                  "ref": "algorithm/ML-DSA-44"
+                },
+                {
+                  "type": "publicKey",
+                  "ref": "public-key/end-entity"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "library",
+          "bom-ref": "pkg:npm/%40noble/post-quantum@0.7.1",
+          "group": "@noble",
+          "name": "post-quantum",
+          "version": "0.7.1",
+          "description": "ML-DSA and ML-KEM, as installed in this build",
+          "licenses": [
+            {
+              "license": {
+                "id": "MIT"
+              }
+            }
+          ],
+          "identifiers": [
+            {
+              "party": "party:document-author",
+              "identities": [
+                {
+                  "scheme": "purl",
+                  "value": "pkg:npm/%40noble/post-quantum@0.7.1"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "library",
+          "bom-ref": "pkg:npm/%40noble/hashes@2.4.0",
+          "group": "@noble",
+          "name": "hashes",
+          "version": "2.4.0",
+          "description": "SHA-2, SHA-3, HMAC and HKDF, as installed in this build",
+          "licenses": [
+            {
+              "license": {
+                "id": "MIT"
+              }
+            }
+          ],
+          "identifiers": [
+            {
+              "party": "party:document-author",
+              "identities": [
+                {
+                  "scheme": "purl",
+                  "value": "pkg:npm/%40noble/hashes@2.4.0"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "application/pki-lab",
+      "dependsOn": [
+        "pkg:npm/%40noble/post-quantum@0.7.1",
+        "pkg:npm/%40noble/hashes@2.4.0"
+      ]
+    },
+    {
+      "ref": "algorithm/ML-DSA-44"
+    },
+    {
+      "ref": "algorithm/SHA-256"
+    },
+    {
+      "ref": "public-key/root"
+    },
+    {
+      "ref": "public-key/end-entity"
+    },
+    {
+      "ref": "certificate/root"
+    },
+    {
+      "ref": "certificate/end-entity",
+      "dependsOn": [
+        "certificate/root"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40noble/post-quantum@0.7.1",
+      "provides": [
+        "algorithm/ML-DSA-44"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40noble/hashes@2.4.0",
+      "provides": [
+        "algorithm/SHA-256"
+      ]
+    }
+  ],
+  "compositions": [
+    {
+      "kind": "components",
+      "aggregate": "incomplete",
+      "targets": [
+        "inventory:subject"
+      ]
+    }
+  ]
+}
