@@ -1,0 +1,244 @@
+// Browser check of the cbom-profile-host page, over the Chrome DevTools
+// protocol, with Node.js's own WebSocket and fetch (Node.js 22 or later):
+//
+//   node check.mjs <devtools-port> <base-url> <password-file> <fixtures-dir> <shots-dir>
+//
+// It logs in as "tester", runs each fixture, deletes the history, and checks
+// at 320, 375 and 1280 px that nothing scrolls sideways, that keyboard focus
+// is visible, and that no Content Security Policy violation is reported (and,
+// as a control, that one is when an inline style is added). Screenshots and
+// results.json go to <shots-dir>. tests/browser/run.sh starts everything.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const [devPort, base, passwordFile, fixtures, shots] = process.argv.slice(2);
+const password = readFileSync(passwordFile, "utf8").trim();
+const results = [];
+function check(name, ok, detail) {
+  results.push({ name, ok: !!ok, detail: detail === undefined ? "" : String(detail) });
+  console.log((ok ? "PASS " : "FAIL ") + name + (detail !== undefined ? "  [" + detail + "]" : ""));
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const target = await (await fetch(`http://127.0.0.1:${devPort}/json/new?about:blank`, { method: "PUT" })).json();
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+let nextId = 1;
+const pending = new Map();
+const logs = [];
+ws.onmessage = (ev) => {
+  const msg = JSON.parse(ev.data);
+  if (msg.id && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(new Error(JSON.stringify(msg.error))); else resolve(msg.result);
+  } else if (msg.method === "Log.entryAdded") {
+    logs.push(msg.params.entry.level + " " + msg.params.entry.source + " " + msg.params.entry.text);
+  } else if (msg.method === "Runtime.consoleAPICalled") {
+    logs.push("console." + msg.params.type + " " + msg.params.args.map((a) => a.value).join(" "));
+  } else if (msg.method === "Runtime.exceptionThrown") {
+    logs.push("exception " + JSON.stringify(msg.params.exceptionDetails.text));
+  }
+};
+function send(method, params = {}) {
+  const id = nextId++;
+  ws.send(JSON.stringify({ id, method, params }));
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+async function js(expr) {
+  const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(expr + ": " + JSON.stringify(r.exceptionDetails));
+  return r.result.value;
+}
+async function waitFor(expr, ms = 60000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { if (await js(expr)) return true; } catch (_e) { /* the page is still loading */ }
+    await sleep(100);
+  }
+  return false;
+}
+async function viewport(width) {
+  await send("Emulation.setDeviceMetricsOverride",
+    { width, height: 800, deviceScaleFactor: 1, mobile: width < 500 });
+  await sleep(200);
+}
+async function noHorizontalScroll(label) {
+  const r = await js(`(() => { const d = document.documentElement;
+    return { sw: d.scrollWidth, cw: d.clientWidth, bw: document.body.scrollWidth,
+             wide: [...document.querySelectorAll("body *")].filter(e => {
+               const b = e.getBoundingClientRect();
+               return b.width > 0 && b.right > d.clientWidth + 1 && !e.closest("pre");
+             }).slice(0, 5).map(e => e.tagName + "#" + e.id + "." + e.className) }; })()`);
+  check("no horizontal scroll: " + label, r.sw <= r.cw && r.bw <= r.cw && r.wide.length === 0,
+        `scrollWidth ${r.sw}, clientWidth ${r.cw}${r.wide.length ? ", wide: " + r.wide.join(" ") : ""}`);
+}
+async function shot(name) {
+  const m = await send("Page.getLayoutMetrics");
+  const { width, height } = m.cssContentSize;
+  const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width, height: Math.min(height, 12000), scale: 1 } });
+  writeFileSync(join(shots, name + ".png"), Buffer.from(r.data, "base64"));
+}
+async function setFile(selector, path) {
+  const doc = await send("DOM.getDocument", { depth: 0 });
+  const node = await send("DOM.querySelector", { nodeId: doc.root.nodeId, selector });
+  await send("DOM.setFileInputFiles", { nodeId: node.nodeId, files: [path] });
+}
+async function tab(shift = false) {
+  const mod = shift ? 8 : 0;
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: mod });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: mod });
+  await sleep(50);
+  return js(`(() => { const e = document.activeElement; const s = getComputedStyle(e);
+    const b = e.getBoundingClientRect();
+    return { tag: e.tagName, id: e.id, text: (e.textContent || "").trim().slice(0, 40),
+             inView: b.left >= 0 && b.top >= 0 && b.right <= innerWidth,
+             outline: s.outlineStyle + " " + s.outlineWidth + " " + s.outlineColor,
+             visible: e.matches(":focus-visible") && s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2 }; })()`);
+}
+
+await send("Page.enable");
+await send("Runtime.enable");
+await send("Log.enable");
+await send("DOM.enable");
+await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+  window.__csp = [];
+  document.addEventListener("securitypolicyviolation",
+    (e) => window.__csp.push("event " + e.violatedDirective + " " + e.blockedURI), true);
+  try {
+    new ReportingObserver((reports) => { for (const r of reports) window.__csp.push(
+      "report " + r.type + " " + JSON.stringify(r.body)); }, { buffered: true }).observe();
+  } catch (e) { window.__csp.push("no ReportingObserver"); }` });
+
+async function load() {
+  await send("Page.navigate", { url: base + "/" });
+  await waitFor(`document.readyState === "complete" && (!document.getElementById("login").hidden || !document.getElementById("app").hidden)`);
+}
+
+// 1. The login page at three widths.
+for (const w of [320, 375, 1280]) {
+  await viewport(w);
+  await load();
+  check(`login page renders at ${w}px`, await js(`!document.getElementById("login").hidden && document.getElementById("app").hidden && !!document.querySelector("#login-form button")`));
+  await noHorizontalScroll(`login at ${w}px`);
+  await shot(`01-login-${w}`);
+}
+
+// Keyboard: the skip link, then the fields, each with a visible focus ring.
+await viewport(1280);
+await load();
+// The page puts focus in the name field; Tab goes on from there, leaves the
+// page (BODY) after the last control and comes back to the skip link.
+const focusTrail = [];
+for (let i = 0; i < 6; i++) focusTrail.push(await tab());
+const onPage = focusTrail.filter((f) => f.tag !== "BODY");
+check("keyboard focus is visible on the login page", onPage.every((f) => f.visible),
+      onPage.map((f) => f.tag + "#" + f.id + "(" + f.outline + ", " + f.text.slice(0, 12) + ", inView " + f.inView + ")").join(", "));
+const skip = focusTrail.find((f) => f.tag === "A" && f.text.startsWith("Skip"));
+check("Tab reaches the skip link, shown in the viewport while focused", skip && skip.visible && skip.inView, JSON.stringify(skip));
+
+// 2. Log in.
+await js(`(() => { const f = document.getElementById("login-form");
+  f.name.value = "tester"; f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
+check("login shows the application", await waitFor(`!document.getElementById("app").hidden`));
+const sandboxLine = await js(`document.getElementById("sandbox-line").textContent`);
+check("the sandbox line says Landlock and its ABI", /Landlock ABI \d+/.test(sandboxLine) && sandboxLine.includes("network namespace"), sandboxLine);
+const sandboxRows = await js(`[...document.querySelectorAll("#sandbox dt")].map(e => e.textContent)`);
+check("the sandbox detail lists what is read, written and denied",
+      ["Network namespace", "Landlock", "The tools can read", "They can write", "Denied", "Not covered"].every((k) => sandboxRows.includes(k)), sandboxRows.join(" | "));
+const status = await js(`fetch("/api/status").then(r => r.json())`);
+const denied = await js(`[...document.querySelectorAll("#sandbox dd")][4].textContent`);
+check("the page says what Landlock denies", denied.includes("anything outside these paths") &&
+      (status.sandbox.landlock.abi < 4 || denied.includes("TCP bind and connect")), denied.slice(0, 120));
+const answers = await js(`({ disabled: document.getElementById("answers-file").disabled, note: document.getElementById("answers-note").textContent })`);
+if (status.scannerToProfile) {
+  check("the answers input is enabled", !answers.disabled, answers.note);
+} else {
+  check("the answers input is disabled, with the reason", answers.disabled && answers.note.includes("no scanner_to_profile.py"), answers.note);
+}
+check("the flow image has loaded", await js(`(() => { const i = document.querySelector(".flow img"); return i.complete && i.naturalWidth > 0; })()`));
+check("history starts empty", await js(`document.getElementById("history").hidden && !document.getElementById("history-empty").hidden && document.getElementById("delete-history").disabled`));
+for (const w of [320, 375, 1280]) {
+  await viewport(w);
+  await noHorizontalScroll(`application at ${w}px`);
+  await shot(`02-app-${w}`);
+}
+
+// 3. A run with each fixture.
+const fixtureRuns = [["tls-lab-x25519.cdx-1.7.json", ["cdx17_to_20.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]],
+                     ["pki-lab-mldsa44.cdx-2.0.json", ["validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]]];
+let n = 0;
+for (const [file, tools] of fixtureRuns) {
+  n += 1;
+  await viewport(1280);
+  await setFile("#cbom-file", join(fixtures, file));
+  await js(`document.getElementById("run-form").requestSubmit()`);
+  const done = await waitFor(`document.getElementById("run-status").textContent.startsWith("Done")`, 120000);
+  check(`a run with ${file} shows the report`, done, await js(`document.getElementById("run-status").textContent + " " + document.getElementById("run-error").textContent`));
+  const steps = await js(`[...document.querySelectorAll("#report-steps .step h3")].map(h => h.textContent)`);
+  check(`the report has one section per tool (${file})`, JSON.stringify(steps) === JSON.stringify(tools.map((t, i) => (i + 1) + ". " + t)), steps.join(", "));
+  const parts = await js(`[...document.querySelectorAll("#report-steps .step")].map(a => ({
+      args: a.querySelector("dd code") && a.querySelector("dd code").textContent,
+      exit: [...a.querySelectorAll("dt")].filter(d => d.textContent === "Exit status").map(d => d.nextElementSibling.textContent).join(),
+      blocks: [...a.querySelectorAll("h4")].map(h => h.textContent + ": " + (h.nextElementSibling.tagName === "PRE" ? "pre" : h.nextElementSibling.textContent)),
+      scroll: [...a.querySelectorAll("pre")].every(p => ["auto", "auto auto"].includes(getComputedStyle(p).overflow) && p.tabIndex === 0) }))`);
+  check(`each tool shows its arguments, exit status, output and errors (${file})`,
+        parts.every((p) => p.args && p.exit !== "" && p.blocks.length === 2 && p.scroll),
+        JSON.stringify(parts.map((p) => [p.args, "exit " + p.exit, p.blocks.join("; ")])));
+  check(`focus moves to the report (${file})`, await js(`document.activeElement.id === "report-h"`));
+  const rows = await js(`document.querySelectorAll("#history tbody tr").length`);
+  check(`history shows ${n} entr${n === 1 ? "y" : "ies"}`, rows === n, rows);
+  for (const w of [320, 375, 1280]) {
+    await viewport(w);
+    await noHorizontalScroll(`report and history (${file}) at ${w}px`);
+    await shot(`0${2 + n}-report-${n}-${w}`);
+  }
+}
+
+// Keyboard on the application: walk through it and check every focus ring.
+await viewport(1280);
+await js(`document.getElementById("main").focus()`);
+const trail = [];
+for (let i = 0; i < 40; i++) {
+  const f = await tab();
+  if (f.tag === "BODY") break;  // past the last control
+  trail.push(f);
+}
+check("keyboard focus is visible on every control of the application", trail.length > 5 && trail.every((f) => f.visible),
+      trail.map((f) => f.tag + (f.id ? "#" + f.id : "") + (f.visible ? "" : "(NOT VISIBLE)")).join(" "));
+
+// 4. Delete the history, with the confirm step.
+await viewport(375);
+await js(`document.getElementById("delete-history").scrollIntoView(); document.getElementById("delete-history").click()`);
+const confirm = await js(`({ shown: !document.getElementById("delete-confirm").hidden, q: document.getElementById("delete-question").textContent, focus: document.activeElement.id })`);
+check("delete asks first, with the count, and focuses Cancel", confirm.shown && confirm.q.includes("all 2 entries") && confirm.focus === "delete-no", JSON.stringify(confirm));
+await noHorizontalScroll("the confirm step at 375px");
+await shot("05-confirm-375");
+await js(`document.getElementById("delete-no").click()`);
+check("Cancel keeps the history", await js(`document.getElementById("delete-confirm").hidden && document.querySelectorAll("#history tbody tr").length === 2 && document.activeElement.id === "delete-history"`));
+await js(`document.getElementById("delete-history").click()`);
+await js(`document.getElementById("delete-yes").click()`);
+check("Delete removes it", await waitFor(`document.getElementById("history-status").textContent === "Deleted 2 entries." && document.getElementById("history").hidden`));
+const serverSide = await js(`fetch("/api/history").then(r => r.json())`);
+check("the server's history is empty", serverSide.entries && serverSide.entries.length === 0, JSON.stringify(serverSide));
+await shot("06-deleted-375");
+
+// 5. CSP: nothing so far, and the check itself works.
+const before = await js(`window.__csp.slice()`);
+const cspLogs = logs.filter((l) => /Content Security Policy|Refused to/i.test(l));
+check("no CSP violation (event, ReportingObserver or console)", before.length === 0 && cspLogs.length === 0, JSON.stringify(before.concat(cspLogs)));
+await js(`(() => { const s = document.createElement("style"); s.textContent = "body { color: red }"; document.head.append(s); })()`);
+await sleep(500);
+const after = await js(`window.__csp.slice()`);
+check("control: an inline style added now is reported as a violation", after.length > 0, after.join(" | ").slice(0, 200));
+const errors = logs.filter((l) => l.startsWith("error") || l.startsWith("exception") || l.startsWith("console.error"));
+console.log("console/log entries:", JSON.stringify(logs));
+check("no script errors", !logs.some((l) => l.startsWith("exception") || l.startsWith("console.error")), errors.join(" | "));
+
+writeFileSync(join(shots, "results.json"), JSON.stringify({ results, logs }, null, 1));
+ws.close();
+await fetch(`http://127.0.0.1:${devPort}/json/close/${target.id}`);
+const failed = results.filter((r) => !r.ok).length;
+console.log(`${results.length - failed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

@@ -131,7 +131,15 @@ git submodule update --init
 python3 -m host.users add alice
 CBOM_HOST_COOKIE_SECURE=0 python3 -m host      # http://127.0.0.1:8080/
 python3 -m unittest discover -s tests -v
+tests/browser/run.sh /tmp/shots                # the page in headless Chrome
 ```
+
+`tests/browser/run.sh` starts the service on 127.0.0.1 with a throwaway user
+and data, and headless Chrome (Node.js 22 or later, Chrome or Chromium), logs
+in, runs each fixture, deletes the history, and checks at 320, 375 and
+1280 px that nothing scrolls sideways, that keyboard focus is visible and
+that no Content Security Policy violation is reported. It writes screenshots
+and `results.json` to the directory given.
 
 ## What the sandbox does and does not do
 
