@@ -204,12 +204,26 @@ class App:
             "toolFiles": self.toolset.files,
             "toolFilesSha256": self.toolset.files_sha256,
             "scannerToProfile": self.toolset.has_scanner,
-            "sandbox": {"mode": self.sandbox.mode, "detail": self.sandbox.detail},
+            "sandbox": {"mode": self.sandbox.mode, "detail": self.sandbox.detail,
+                        "network": self.sandbox.info.get("network"),
+                        "landlock": self._landlock_status()},
             "limits": {"cbomBytes": self.cfg.max_cbom_bytes,
                        "answersBytes": self.cfg.max_answers_bytes,
                        "stepTimeoutSeconds": self.cfg.step_timeout_seconds},
             "retentionDays": self.cfg.retention_days,
         }
+
+    def _landlock_status(self):
+        found = self.sandbox.info.get("landlock")
+        if not found:
+            return None
+        out = dict(found)
+        if "readOnly" in out:
+            # The tools directory is named as such, not by where it is here.
+            tools_dir = os.path.realpath(self.toolset.dir)
+            out["readOnly"] = ["the pinned pkic/cbom tools" if p == tools_dir else p
+                               for p in out["readOnly"]]
+        return out
 
     def _decode(self, value, limit, what):
         if not isinstance(value, str):
@@ -232,7 +246,7 @@ class App:
 
     def evaluate(self, name, environ):
         if not self.sandbox.usable:
-            raise HTTPError(503, "the network sandbox is not available, so nothing is run")
+            raise HTTPError(503, "the sandbox is not available, so nothing is run")
         body = self._body(environ, self.cfg.max_body_bytes)
         if set(body) - {"cbom", "answers"} or "cbom" not in body:
             raise HTTPError(400, "send {\"cbom\": ..., \"answers\": ... or null}")
@@ -301,7 +315,9 @@ class ThreadingServer(socketserver.ThreadingMixIn, WSGIServer):
 def build(cfg=None):
     cfg = cfg or config_mod.from_env()
     toolset = tools.Toolset(cfg.tools_dir, cfg.tool_commit)
-    sandbox = tools.Sandbox.detect(cfg.allow_no_sandbox)
+    sandbox = tools.Sandbox.detect(cfg.allow_no_sandbox, read_only=[toolset.dir],
+                                   protect=[cfg.data_dir, cfg.users_file],
+                                   tmp_root=cfg.tmp_dir or None)
     return App(cfg, toolset, sandbox)
 
 
@@ -334,7 +350,7 @@ def main():
     log.info("pkic/cbom tools at commit %s (files sha256 %s)", app.toolset.commit,
              app.toolset.files_sha256)
     log.info("scanner_to_profile.py: %s", "present" if app.toolset.has_scanner else "absent")
-    log.info("network sandbox: %s", app.sandbox.mode)
+    log.info("sandbox: %s: %s", app.sandbox.mode, app.sandbox.detail)
     if removed:
         log.info("history: %d entries past %d days removed", removed, app.cfg.retention_days)
     if not users.load(app.cfg.users_file):

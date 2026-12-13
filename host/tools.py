@@ -1,14 +1,20 @@
-"""The pinned pkic/cbom tools, the network sandbox they run in, and the run itself.
+"""The pinned pkic/cbom tools, the sandbox they run in, and the run itself.
 
 Each tool runs in a child process:
 
-    prlimit ... unshare --user --map-root-user --net  python -I -B -X utf8 <tool> ...
+    prlimit ... unshare --user --map-root-user --net \
+        python -I -B confine.py --ro ... --rw <run dir> -- python -I -B -X utf8 <tool> ...
 
 in a temporary directory that is deleted when the run ends. `unshare` gives the
 child a new network namespace whose only interface is a loopback that is down,
-so it cannot open a connection to anything, this server included. Whether that
-works here is checked once at start-up. If it does not, runs are refused,
-unless CBOM_HOST_ALLOW_NO_SANDBOX=1 says to run without it (local development).
+so it cannot open a connection to anything, this server included. `confine.py`
+then restricts it with Landlock: it may read the Python install and the pinned
+tools, and read, write and remove files only in its own run directory; TCP is
+denied as a second network layer (Landlock ABI 4), and so are abstract UNIX
+sockets and signals outside the sandbox (ABI 6). Both layers are checked once
+at start-up, by running a probe through them. If either does not work, runs
+are refused, unless CBOM_HOST_ALLOW_NO_SANDBOX=1 says to run without the
+sandbox (local development).
 
 Outputs are returned as the tools printed them. The only things read out of
 them are the exit status and the counts kept in the history.
@@ -22,6 +28,8 @@ import subprocess
 import sys
 import tempfile
 
+from . import confine
+
 CONVERT = "cdx17_to_20.py"
 SCANNER = "scanner_to_profile.py"
 VALIDATE = "validate_cbom.py"
@@ -34,9 +42,13 @@ REQUIRED = (CONVERT, VALIDATE, EVALUATE, PROFILE, POLICY, CLASSIFICATION)
 MAX_STREAM = 8 * 1024 * 1024
 LIMITS = ["--cpu=120", "--as=2147483648", "--fsize=268435456", "--nofile=64"]
 UNSHARE = ["--user", "--map-root-user", "--net"]
+CONFINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "confine.py")
+# Below ABI 3, Landlock cannot deny truncate(2), so a tool could empty a file
+# it may not open, such as the users file.
+MIN_LANDLOCK_ABI = 3
 
-# Run in the child at start-up: list the network interfaces it sees and try to
-# connect to the loopback address.
+# Run in the child at start-up, in the network namespace alone: list the
+# network interfaces it sees and try to connect to the loopback address.
 PROBE = r"""
 import errno, json, socket
 names = [n for _i, n in socket.if_nameindex()]
@@ -48,6 +60,76 @@ try:
 except OSError as e:
     result = errno.errorcode.get(e.errno, str(e.errno))
 print(json.dumps({"interfaces": names, "connect": result}))
+"""
+
+# Run at start-up, unconfined, by the interpreter that runs the tools, once it
+# has imported the modules they import: its executable, its standard library,
+# and the files it maps (shared libraries, locale data).
+MAPS_PROBE = r"""
+import json, os, sys
+import copy, datetime, hashlib, re
+files = set()
+with open("/proc/self/maps", encoding="utf-8") as fh:
+    for line in fh:
+        parts = line.rstrip("\n").split(None, 5)
+        if len(parts) == 6 and parts[5].startswith("/") and not parts[5].endswith(" (deleted)"):
+            files.add(parts[5])
+print(json.dumps({"executable": os.path.realpath(sys.executable),
+                  "stdlib": os.path.dirname(os.path.realpath(os.__file__)),
+                  "mapped": sorted(files)}))
+"""
+
+# Run at start-up through the whole sandbox, from a run directory of its own:
+# what it can read and write, and what it cannot reach. argv[1] names the
+# paths and the server's process id.
+CONFINE_PROBE = r"""
+import errno, json, os, socket, sys
+spec = json.loads(sys.argv[1])
+def name(e):
+    return errno.errorcode.get(e.errno, str(e.errno))
+out = {"read": {}, "denied": {}}
+for path in spec["read"]:
+    try:
+        with open(path, "rb") as fh:
+            fh.read(1)
+        out["read"][path] = "ok"
+    except OSError as e:
+        out["read"][path] = name(e)
+for path in spec["deny"]:
+    try:
+        if os.path.isdir(path):
+            os.listdir(path)
+        else:
+            with open(path, "rb") as fh:
+                fh.read(1)
+        out["denied"][path] = "reached"
+    except OSError as e:
+        out["denied"][path] = name(e)
+try:
+    with open("probe.txt", "w") as fh:
+        fh.write("x")
+    os.rename("probe.txt", "probe2.txt")
+    with open("probe2.txt") as fh:
+        fh.read()
+    os.unlink("probe2.txt")
+    out["write"] = "ok"
+except OSError as e:
+    out["write"] = name(e)
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.settimeout(2)
+try:
+    s.connect(("127.0.0.1", 9))
+    out["connect"] = "connected"
+except OSError as e:
+    out["connect"] = name(e)
+finally:
+    s.close()
+try:
+    os.kill(spec["pid"], 0)
+    out["signal"] = "sent"
+except OSError as e:
+    out["signal"] = name(e)
+print(json.dumps(out))
 """
 
 
@@ -133,45 +215,223 @@ class Toolset:
         return os.path.join(self.dir, name)
 
 
+def _within(path, tree):
+    return path == tree or path.startswith(tree.rstrip(os.sep) + os.sep)
+
+
+def interpreter_trees():
+    """What the tools' interpreter reads and runs: its executable (a file
+    rule), the directory of its standard library (where os.py is), and the
+    directories of the shared objects and locale data it maps once it has
+    imported what the tools import. Paths are resolved; a directory inside
+    another one in the list is dropped."""
+    proc = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", MAPS_PROBE],
+                          capture_output=True, timeout=20, stdin=subprocess.DEVNULL,
+                          env=_child_env(tempfile.gettempdir()), check=True)
+    seen = json.loads(proc.stdout)
+    executable = seen["executable"]
+    dirs = {seen["stdlib"]}
+    for f in seen["mapped"]:
+        real = os.path.realpath(f)
+        if real != executable and os.path.exists(real):
+            dirs.add(os.path.dirname(real))
+    kept = sorted(d for d in dirs if not any(o != d and _within(d, o) for o in dirs))
+    return [executable] + kept
+
+
+def _probe_network(limits):
+    """The unshare prefix and what it gives, or (None, why not)."""
+    unshare = shutil.which("unshare")
+    if not unshare:
+        return None, "unshare is not installed"
+    prefix = limits + [unshare] + UNSHARE
+    try:
+        proc = subprocess.run(prefix + [sys.executable, "-I", "-B", "-c", PROBE],
+                              capture_output=True, timeout=20, stdin=subprocess.DEVNULL,
+                              env=_child_env(tempfile.gettempdir()))
+        seen = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        seen = None
+    if seen == {"interfaces": ["lo"], "connect": "ENETUNREACH"}:
+        return prefix, ("unshare --user --map-root-user --net: the child sees one loopback "
+                        "interface, down; a connection to 127.0.0.1 fails (ENETUNREACH)")
+    return None, "unshare is present but did not give an isolated network namespace"
+
+
+def _denies(abi):
+    out = ["opening, running, writing, linking or renaming anything outside these paths, "
+           "the users file, the history, the service's code and other runs' directories "
+           "among them",
+           "ptrace, and the /proc files, of processes outside the sandbox"]
+    if abi >= 4:
+        out.append("TCP bind and connect (ABI 4)")
+    if abi >= 6:
+        out.append("connecting to an abstract UNIX socket, and sending a signal, outside the "
+                   "sandbox (ABI 6)")
+    if abi >= 9:
+        out.append("connecting to a pathname UNIX socket made outside the sandbox (ABI 9)")
+    if abi >= 10:
+        out.append("UDP bind, connect and send (ABI 10)")
+    return out
+
+
+def _not_covered(abi):
+    out = ["reading the metadata (stat) of a path outside these, if the tool knows the path"]
+    if abi < 9:
+        out.append("connecting to an existing pathname UNIX socket (Landlock ABI 9)")
+    if abi < 6:
+        out.append("signals (Landlock ABI 6); the network namespace still separates abstract "
+                   "UNIX sockets")
+    if abi < 4:
+        out.append("TCP (Landlock ABI 4); the network namespace still applies")
+    return out
+
+
+def _probe_landlock(prefix, net_ok, read_only, protect, tmp_root):
+    """The confine.py arguments and what was found, or (None, why not)."""
+    try:
+        abi = confine.abi()
+    except confine.Error as exc:
+        return None, {"ok": False, "detail": "Landlock: %s" % exc}
+    if abi < MIN_LANDLOCK_ABI:
+        return None, {"ok": False, "abi": abi,
+                      "detail": "Landlock ABI %d: below %d it cannot deny truncate(2), so a "
+                                "tool could empty the users file" % (abi, MIN_LANDLOCK_ABI)}
+    try:
+        trees = interpreter_trees() + [os.path.realpath(p) for p in read_only]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return None, {"ok": False, "abi": abi,
+                      "detail": "Landlock: what the interpreter reads could not be found"}
+    root = os.path.realpath(tmp_root or tempfile.gettempdir())
+    for path in list(protect) + [root]:
+        for tree in trees:
+            if _within(os.path.realpath(path), tree):
+                return None, {"ok": False, "abi": abi,
+                              "detail": "Landlock: %s is inside %s, which the tools may read"
+                                        % (path, tree)}
+    argv = [sys.executable, "-I", "-B", CONFINE]
+    for tree in trees:
+        argv += ["--ro", tree]
+    try:
+        seen, why = _run_landlock_probe(prefix if net_ok else [], argv, read_only, protect, root)
+    except OSError as exc:
+        seen, why = None, ": %s" % exc.strerror
+    if not isinstance(seen, dict):
+        return None, {"ok": False, "abi": abi,
+                      "detail": "Landlock ABI %d: the probe through confine.py did not run%s"
+                                % (abi, why)}
+    wrong = []
+    wrong += ["could not read %s (%s)" % (p, r) for p, r in seen.get("read", {}).items()
+              if r != "ok"]
+    if seen.get("write") != "ok":
+        wrong.append("could not write in its run directory (%s)" % seen.get("write"))
+    wrong += ["%s: %s, not EACCES" % (p, r) for p, r in seen.get("denied", {}).items()
+              if r != "EACCES"]
+    if abi >= 4 and seen.get("connect") != "EACCES":
+        wrong.append("a TCP connect gave %s, not EACCES" % seen.get("connect"))
+    elif net_ok and seen.get("connect") == "connected":
+        wrong.append("a TCP connect succeeded")
+    if abi >= 6 and seen.get("signal") != "EPERM":
+        wrong.append("a signal to the server gave %s, not EPERM" % seen.get("signal"))
+    if wrong:
+        return None, {"ok": False, "abi": abi,
+                      "detail": "Landlock ABI %d is not enforced as expected: %s"
+                                % (abi, "; ".join(wrong))}
+    denied = ", ".join(_denies(abi)[2:]) or "nothing more"
+    return argv, {"ok": True, "abi": abi, "readOnly": trees,
+                  "readWrite": "the run's own temporary directory",
+                  "denies": _denies(abi), "notCovered": _not_covered(abi),
+                  "detail": "Landlock ABI %d: the tools can read only the Python install and "
+                            "the pinned tools, and write only in their own run directory; also "
+                            "denied: %s" % (abi, denied)}
+
+
+def _run_landlock_probe(prefix, argv, read_only, protect, root):
+    """Run CONFINE_PROBE through prefix and confine.py, from a run directory
+    made for it, beside another one. Returns what it printed (or None) and the
+    last line of its stderr."""
+    work = tempfile.mkdtemp(prefix="probe-", dir=root)
+    other = tempfile.mkdtemp(prefix="probe-", dir=root)
+    try:
+        sibling = os.path.join(other, "cbom.json")
+        with open(sibling, "w", encoding="utf-8") as fh:
+            fh.write("{}\n")
+        reads = [os.path.realpath(os.__file__)]
+        for d in read_only:
+            files = sorted(f for f in os.listdir(d) if os.path.isfile(os.path.join(d, f)))
+            if files:
+                reads.append(os.path.join(os.path.realpath(d), files[0]))
+        deny = sorted({p for p in protect if os.path.exists(p)}
+                      | {root, other, sibling, os.path.dirname(CONFINE),
+                         "/proc/%d/cmdline" % os.getpid()})
+        spec = {"read": reads, "deny": deny, "pid": os.getpid()}
+        command = prefix + argv + ["--rw", work, "--", sys.executable, "-I", "-B", "-c",
+                                   CONFINE_PROBE, json.dumps(spec)]
+        try:
+            proc = subprocess.run(command, cwd=work, capture_output=True, timeout=20,
+                                  stdin=subprocess.DEVNULL, env=_child_env(work))
+        except subprocess.TimeoutExpired:
+            return None, ": it timed out"
+        lines = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+        why = (": " + lines[-1][:300]) if lines else ""
+        try:
+            return (json.loads(proc.stdout) if proc.returncode == 0 else None), why
+        except ValueError:
+            return None, why
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(other, ignore_errors=True)
+
+
 class Sandbox:
-    def __init__(self, mode, prefix, detail):
-        self.mode = mode          # "unshare", "none" or "unavailable"
-        self.prefix = prefix
+    def __init__(self, mode, prefix, detail, confine=None, info=None):
+        self.mode = mode          # "confined", "none" or "unavailable"
+        self.prefix = prefix      # prlimit and unshare
+        self.confine = confine    # confine.py and its --ro paths
         self.detail = detail
+        self.info = info or {}
 
     @property
     def usable(self):
-        return self.mode in ("unshare", "none")
+        return self.mode in ("confined", "none")
+
+    def command(self, argv, work):
+        """The full command line that runs argv with work as its run directory."""
+        if not self.usable:
+            raise RuntimeError("no usable sandbox")
+        if self.confine is None:
+            return self.prefix + argv
+        return self.prefix + self.confine + ["--rw", work, "--"] + argv
 
     @classmethod
-    def detect(cls, allow_none=False):
+    def detect(cls, allow_none=False, read_only=(), protect=(), tmp_root=None):
+        """Check both layers by running probes through them.
+
+        read_only: directories the tools may read besides the Python install
+        (the pinned tools). protect: paths that must stay out of reach (the
+        data directory, the users file); the start-up probe checks that the
+        child cannot open them."""
         prlimit = shutil.which("prlimit")
         limits = [prlimit] + LIMITS if prlimit else []
-        unshare = shutil.which("unshare")
-        if unshare:
-            prefix = limits + [unshare] + UNSHARE
-            try:
-                proc = subprocess.run(prefix + [sys.executable, "-I", "-B", "-c", PROBE],
-                                      capture_output=True, timeout=20, stdin=subprocess.DEVNULL,
-                                      env=_child_env(tempfile.gettempdir()))
-                seen = json.loads(proc.stdout) if proc.returncode == 0 else None
-            except (OSError, subprocess.TimeoutExpired, ValueError):
-                seen = None
-            if seen == {"interfaces": ["lo"], "connect": "ENETUNREACH"}:
-                return cls("unshare", prefix, "unshare --user --map-root-user --net: the child "
-                           "sees one loopback interface, down; a connection to 127.0.0.1 fails "
-                           "(ENETUNREACH)")
-            why = "unshare is present but did not give an isolated network namespace"
-        else:
-            why = "unshare is not installed"
+        prefix, net_detail = _probe_network(limits)
+        argv, landlock = _probe_landlock(prefix, prefix is not None, read_only, protect,
+                                         tmp_root)
+        info = {"network": {"ok": prefix is not None, "detail": net_detail},
+                "landlock": landlock}
+        if prefix is not None and argv is not None:
+            return cls("confined", prefix, net_detail + "; " + landlock["detail"], argv, info)
+        why = "; ".join(d for ok, d in ((prefix is not None, net_detail),
+                                        (argv is not None, landlock["detail"])) if not ok)
         if allow_none:
-            return cls("none", limits, why + "; CBOM_HOST_ALLOW_NO_SANDBOX=1, so the tools "
-                       "run with the server's network (local development only)")
-        return cls("unavailable", None, why + "; runs are refused")
+            return cls("none", limits, why + "; CBOM_HOST_ALLOW_NO_SANDBOX=1, so the tools run "
+                       "without the sandbox: no network namespace, no Landlock (local "
+                       "development only)", None, info)
+        return cls("unavailable", None, why + "; runs are refused", None, info)
 
 
 def _child_env(home):
-    return {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": home, "TZ": "UTC"}
+    return {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": home,
+            "TMPDIR": home, "TZ": "UTC"}
 
 
 def _text(raw):
@@ -180,11 +440,11 @@ def _text(raw):
 
 
 def run_child(sandbox, argv, cwd, timeout):
-    """Run one command in the sandbox. Returns exit status and both streams."""
-    if not sandbox.usable:
-        raise RuntimeError("no usable sandbox")
+    """Run one command in the sandbox, with cwd as its run directory. Returns
+    exit status and both streams."""
+    command = sandbox.command(argv, cwd)
     try:
-        proc = subprocess.run(sandbox.prefix + argv, cwd=cwd, env=_child_env(cwd),
+        proc = subprocess.run(command, cwd=cwd, env=_child_env(cwd),
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
         code, out, err, timed_out = proc.returncode, proc.stdout, proc.stderr, False
     except subprocess.TimeoutExpired as exc:

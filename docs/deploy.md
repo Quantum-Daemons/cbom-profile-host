@@ -20,6 +20,17 @@ The build fetches nothing beyond the base image. It copies the service and,
 from the pinned pkic/cbom commit, `docs/methodology/*.py`, `*.json` and
 `policies/`, with pkic/cbom's licence.
 
+## The kernel: Landlock
+
+Each pkic/cbom tool is confined with Landlock (see "What the sandbox does and
+does not do" below). The host's kernel must have it enabled, at ABI 3 or later
+(Linux 6.2; distribution kernels may have it backported): `landlock` must be
+listed in `/sys/kernel/security/lsm`, and the page shows the ABI the
+start-up check found. Docker's default seccomp profile allows the three
+Landlock system calls (`landlock_create_ruleset`, `landlock_add_rule`,
+`landlock_restrict_self`) to any container, so they need no change to it and
+no capability.
+
 ## The seccomp profile
 
 Each pkic/cbom tool runs in a child process under
@@ -39,7 +50,9 @@ python3 deploy/seccomp.py default.json seccomp-cbom-profile-host.json
 Without it the service starts, the page reports the sandbox as unavailable,
 and every run is refused (HTTP 503). Other things can also refuse user
 namespaces (the kernel setting `user.max_user_namespaces`, an AppArmor or
-SELinux policy); the page says what the start-up check found.
+SELinux policy); the page says what the start-up check found. The same goes
+for Landlock: if it is missing, disabled, below ABI 3, or does not hold in
+the start-up check, runs are refused.
 
 ## Users
 
@@ -106,12 +119,12 @@ All are environment variables; the image sets the first five.
 | `CBOM_HOST_STEP_TIMEOUT_SECONDS` | `60` | per tool |
 | `CBOM_HOST_MAX_PARALLEL_RUNS` | `2` | |
 | `CBOM_HOST_TMP_DIR` | the system's | where each run's directory is made |
-| `CBOM_HOST_ALLOW_NO_SANDBOX` | `0` | `1` runs the tools without the network sandbox; local development only, and the page says so |
+| `CBOM_HOST_ALLOW_NO_SANDBOX` | `0` | `1` runs the tools without the sandbox (no network namespace, no Landlock) when either layer is missing; local development only, and the page says so |
 
 ## Without Docker
 
 Python 3.12 and its standard library only; `unshare` and `prlimit` from
-util-linux.
+util-linux; a kernel with Landlock (ABI 3 or later).
 
 ```sh
 git submodule update --init
@@ -122,13 +135,56 @@ python3 -m unittest discover -s tests -v
 
 ## What the sandbox does and does not do
 
-The child gets a new user namespace (its only user is the service's own user,
-seen as root inside) and a new network namespace whose only interface is a
-loopback that is down: it cannot connect anywhere, this server included, and
-cannot resolve names. `prlimit` caps its CPU time, address space, file size
-and open files, and each tool is stopped after the step timeout. It still
-runs as the service's user, with the same view of the file system; the tools
-are the pinned pkic/cbom code, and an upload reaches them only as a file.
+Each tool runs as
+
+```
+prlimit ... unshare --user --map-root-user --net \
+  python -I -B host/confine.py --ro <path>... --rw <run dir> -- python ... <tool> ...
+```
+
+- **Network.** The child gets a new user namespace (its only user is the
+  service's own user, seen as root inside) and a new network namespace whose
+  only interface is a loopback that is down: it cannot connect anywhere, this
+  server included, and cannot resolve names.
+- **Files.** `host/confine.py` then restricts it with Landlock before it runs
+  the tool, using the standard library only (`ctypes` for the system calls).
+  The ruleset handles every file system right of the kernel's Landlock ABI.
+  The child may read, and run, only what the interpreter needs: its
+  executable, its standard library, and the directories of the shared
+  libraries and locale data it maps (found at start-up from
+  `/proc/self/maps` of an interpreter that has imported what the tools
+  import), and read the pinned tools. It may read, write, truncate and remove
+  files only in its own run directory, where nothing can be run. It cannot
+  open the users file, the history, the service's code, another run's
+  directory or anything in `/proc`, nor link or rename a file into its run
+  directory from elsewhere. The page lists these paths.
+- **More from Landlock**, where the kernel has it: TCP bind and connect are
+  denied (ABI 4), a second network layer; connecting to an abstract UNIX
+  socket, and sending a signal, outside the sandbox are denied (ABI 6) —
+  without this, the child could signal the server, which runs as the same
+  user. Landlock also refuses `ptrace` of a process outside it, as does the
+  user namespace.
+- **Limits.** `prlimit` caps the child's CPU time, address space, file size
+  and open files, and each tool is stopped after the step timeout.
+
+At start-up the service runs a probe through both layers: it must be able to
+read a tool and write in a run directory, and must get `EACCES` for the data
+directory, the users file, the temporary root, another run's directory, the
+service's code and the server's `/proc` entry, `EACCES` for a TCP connect
+(ABI 4) and `EPERM` for a signal to the server (ABI 6). If anything differs,
+runs are refused. It also refuses when the data directory, the users file or
+the temporary root lie inside a path the tools may read.
+
+What it does not cover:
+
+- Landlock does not restrict `stat(2)`: a tool that knows a path can read its
+  metadata (size, times), not its content.
+- Below ABI 9, connecting to an existing pathname UNIX socket is not
+  restricted by Landlock (the network namespace does not cover them either).
+  The container has none; outside a container, mind what the service's user
+  can reach.
+- It still runs as the service's user, and Landlock adds to the usual
+  permission checks; it does not replace them.
 
 The server's `wsgiref` HTTP server is the one in Python's standard library.
 Python's documentation says it has not been reviewed for security issues:

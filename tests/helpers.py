@@ -30,8 +30,16 @@ def sandbox():
     """The real sandbox of this machine, detected once."""
     global _sandbox
     if _sandbox is None:
-        _sandbox = tools.Sandbox.detect(allow_none=False)
+        _sandbox = tools.Sandbox.detect(allow_none=False, read_only=[config.DEFAULT_TOOLS_DIR])
     return _sandbox
+
+
+def landlock_abi():
+    """This kernel's Landlock ABI version, 0 if it has none."""
+    try:
+        return tools.confine.abi()
+    except tools.confine.Error:
+        return 0
 
 
 def require_sandbox(test):
@@ -40,6 +48,14 @@ def require_sandbox(test):
     if os.environ.get("CBOM_HOST_TEST_REQUIRE_SANDBOX") == "1":
         test.fail("the network sandbox is required here: " + sandbox().detail)
     test.skipTest("no network sandbox on this machine: " + sandbox().detail)
+
+
+def layers(network, landlock):
+    """The real sandbox with only some of its layers: the network namespace
+    (unshare), Landlock (confine.py), both or neither."""
+    full = sandbox()
+    return tools.Sandbox("confined", full.prefix if network else [], "test",
+                         full.confine if landlock else None)
 
 
 class FakeSandbox(tools.Sandbox):
