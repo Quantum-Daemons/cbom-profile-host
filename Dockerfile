@@ -5,8 +5,8 @@
 #     -t cbom-profile-host .
 # The build fetches nothing beyond the base image: no package manager, no pip.
 
-# python:3.12-slim (Debian 13), pinned by the digest of its multi-platform index.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+# python:3.13-slim (Debian 13), pinned by the digest of its multi-platform index.
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # The pkic/cbom commit of the copied tools, shown on the page.
 ARG PKIC_CBOM_COMMIT
@@ -16,7 +16,7 @@ RUN echo "$PKIC_CBOM_COMMIT" | grep -Eqx '[0-9a-f]{40}' \
 RUN useradd --system --uid 10001 --user-group --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin cbom \
     && mkdir /data && chown 10001:10001 /data && chmod 700 /data \
-    && echo /app > /usr/local/lib/python3.12/site-packages/cbom-profile-host.pth
+    && echo /app > "$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/cbom-profile-host.pth"
 
 COPY LICENSE NOTICE README.md /app/
 COPY host/ /app/host/
