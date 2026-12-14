@@ -200,7 +200,7 @@ All are environment variables; the image sets the first five.
 
 ## Without Docker
 
-Python 3.12 and its standard library only; `unshare` and `prlimit` from
+Python 3.13 in the image (the tests also run on 3.12) and its standard library only; `unshare` and `prlimit` from
 util-linux; a kernel with Landlock (ABI 3 or later).
 
 ```sh
