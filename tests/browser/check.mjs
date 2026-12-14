@@ -1,9 +1,12 @@
 // Browser check of the cbom-profile-host page, over the Chrome DevTools
 // protocol, with Node.js's own WebSocket and fetch (Node.js 22 or later):
 //
-//   node check.mjs <devtools-port> <base-url> <password-file> <fixtures-dir> <shots-dir>
+//   node check.mjs <devtools-port> <base-url> <password-file> <fixtures-dir> <shots-dir> \
+//     <scanner-fixtures-dir>
 //
-// It logs in as "tester", runs each fixture, deletes the history, and checks
+// It logs in as "tester", runs each fixture (and, with answers, two of
+// scanner_to_profile.py's own: one it converts, one it refuses), deletes the
+// history, and checks
 // at 320, 375 and 1280 px that nothing scrolls sideways, that keyboard focus
 // is visible, and that no Content Security Policy violation is reported (and,
 // as a control, that one is when an inline style is added). Screenshots and
@@ -11,7 +14,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [devPort, base, passwordFile, fixtures, shots] = process.argv.slice(2);
+const [devPort, base, passwordFile, fixtures, shots, scannerFixtures] = process.argv.slice(2);
 const password = readFileSync(passwordFile, "utf8").trim();
 const results = [];
 function check(name, ok, detail) {
@@ -83,7 +86,7 @@ async function shot(name) {
 async function setFile(selector, path) {
   const doc = await send("DOM.getDocument", { depth: 0 });
   const node = await send("DOM.querySelector", { nodeId: doc.root.nodeId, selector });
-  await send("DOM.setFileInputFiles", { nodeId: node.nodeId, files: [path] });
+  await send("DOM.setFileInputFiles", { nodeId: node.nodeId, files: path ? [path] : [] });
 }
 async function tab(shift = false) {
   const mod = shift ? 8 : 0;
@@ -151,12 +154,12 @@ const status = await js(`fetch("/api/status").then(r => r.json())`);
 const denied = await js(`[...document.querySelectorAll("#sandbox dd")][4].textContent`);
 check("the page says what Landlock denies", denied.includes("anything outside these paths") &&
       (status.sandbox.landlock.abi < 4 || denied.includes("TCP bind and connect")), denied.slice(0, 120));
-const answers = await js(`({ disabled: document.getElementById("answers-file").disabled, note: document.getElementById("answers-note").textContent })`);
-if (status.scannerToProfile) {
-  check("the answers input is enabled", !answers.disabled, answers.note);
-} else {
-  check("the answers input is disabled, with the reason", answers.disabled && answers.note.includes("no scanner_to_profile.py"), answers.note);
-}
+const answers = await js(`(() => { const a = document.querySelector("#answers-note a");
+  return { disabled: document.getElementById("answers-file").disabled, note: document.getElementById("answers-note").textContent, link: a && a.href }; })()`);
+check("the answers input is enabled, and its note links to the format at the pinned commit",
+      !answers.disabled && answers.note.includes(status.limits.answersBytes + " bytes") &&
+      answers.link === `https://github.com/pkic/cbom/blob/${status.toolCommit}/docs/methodology/scanner-to-profile.md`,
+      JSON.stringify(answers));
 check("the flow image has loaded", await js(`(() => { const i = document.querySelector(".flow img"); return i.complete && i.naturalWidth > 0; })()`));
 check("history starts empty", await js(`document.getElementById("history").hidden && !document.getElementById("history-empty").hidden && document.getElementById("delete-history").disabled`));
 for (const w of [320, 375, 1280]) {
@@ -165,14 +168,18 @@ for (const w of [320, 375, 1280]) {
   await shot(`02-app-${w}`);
 }
 
-// 3. A run with each fixture.
-const fixtureRuns = [["tls-lab-x25519.cdx-1.7.json", ["cdx17_to_20.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]],
-                     ["pki-lab-mldsa44.cdx-2.0.json", ["validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]]];
+// 3. A run with each fixture, and one with answers.
+const fixtureRuns = [[join(fixtures, "tls-lab-x25519.cdx-1.7.json"), null, ["cdx17_to_20.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]],
+                     [join(fixtures, "pki-lab-mldsa44.cdx-2.0.json"), null, ["validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]],
+                     [join(scannerFixtures, "source-scan-1.6.cdx.json"), join(scannerFixtures, "answers-complete.json"),
+                      ["scanner_to_profile.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]]];
 let n = 0;
-for (const [file, tools] of fixtureRuns) {
+for (const [path, answersPath, tools] of fixtureRuns) {
+  const file = path.split("/").pop() + (answersPath ? " with " + answersPath.split("/").pop() : "");
   n += 1;
   await viewport(1280);
-  await setFile("#cbom-file", join(fixtures, file));
+  await setFile("#cbom-file", path);
+  await setFile("#answers-file", answersPath);
   await js(`document.getElementById("run-form").requestSubmit()`);
   const done = await waitFor(`document.getElementById("run-status").textContent.startsWith("Done")`, 120000);
   check(`a run with ${file} shows the report`, done, await js(`document.getElementById("run-status").textContent + " " + document.getElementById("run-error").textContent`));
@@ -186,14 +193,38 @@ for (const [file, tools] of fixtureRuns) {
   check(`each tool shows its arguments, exit status, output and errors (${file})`,
         parts.every((p) => p.args && p.exit !== "" && p.blocks.length === 2 && p.scroll),
         JSON.stringify(parts.map((p) => [p.args, "exit " + p.exit, p.blocks.join("; ")])));
-  check(`focus moves to the report (${file})`, await js(`document.activeElement.id === "report-h"`));
+  // The page moves focus once it has reloaded the history.
+  check(`focus moves to the report (${file})`, await waitFor(`document.activeElement.id === "report-h"`, 10000));
+  // The page reloads the history after it says "Done".
+  await waitFor(`document.querySelectorAll("#history tbody tr").length === ${n}`, 10000);
   const rows = await js(`document.querySelectorAll("#history tbody tr").length`);
   check(`history shows ${n} entr${n === 1 ? "y" : "ies"}`, rows === n, rows);
+  const answersCell = await js(`document.querySelector("#history tbody tr td[data-label='SHA-256 of the answers file']").textContent`);
+  check(`the newest history entry says whether an answers file was sent (${file})`,
+        answersPath ? /^[0-9a-f]{64}$/.test(answersCell) : answersCell === "none sent", answersCell);
   for (const w of [320, 375, 1280]) {
     await viewport(w);
     await noHorizontalScroll(`report and history (${file}) at ${w}px`);
-    await shot(`0${2 + n}-report-${n}-${w}`);
+    await shot(`03-report-${n}-${w}`);
   }
+}
+
+// An answers file the converter refuses: its message, as it printed it, and a
+// history line.
+await viewport(1280);
+await setFile("#cbom-file", join(scannerFixtures, "source-scan-1.6.cdx.json"));
+await setFile("#answers-file", join(scannerFixtures, "answers-network-scan.json"));
+await js(`document.getElementById("run-form").requestSubmit()`);
+const refusedShown = await waitFor(`document.getElementById("run-error").textContent.startsWith("scanner_to_profile.py refused the input (exit 2): INPUT: ")`, 120000);
+await waitFor(`document.querySelectorAll("#history tbody tr").length === ${n + 1}`, 10000);
+const refused = await js(`({ error: document.getElementById("run-error").textContent, report: document.getElementById("report").hidden, rows: document.querySelectorAll("#history tbody tr").length })`);
+check("a refused answers file shows the converter's message, hides the report and adds a history line",
+      refusedShown && refused.report && refused.rows === n + 1 && refused.error.includes("matches 0 elements"), JSON.stringify(refused));
+n += 1;
+for (const w of [320, 375, 1280]) {
+  await viewport(w);
+  await noHorizontalScroll(`a refused answers file at ${w}px`);
+  await shot(`04-refused-${w}`);
 }
 
 // Keyboard on the application: walk through it and check every focus ring.
@@ -212,14 +243,14 @@ check("keyboard focus is visible on every control of the application", trail.len
 await viewport(375);
 await js(`document.getElementById("delete-history").scrollIntoView(); document.getElementById("delete-history").click()`);
 const confirm = await js(`({ shown: !document.getElementById("delete-confirm").hidden, q: document.getElementById("delete-question").textContent, focus: document.activeElement.id })`);
-check("delete asks first, with the count, and focuses Cancel", confirm.shown && confirm.q.includes("all 2 entries") && confirm.focus === "delete-no", JSON.stringify(confirm));
+check("delete asks first, with the count, and focuses Cancel", confirm.shown && confirm.q.includes(`all ${n} entries`) && confirm.focus === "delete-no", JSON.stringify(confirm));
 await noHorizontalScroll("the confirm step at 375px");
 await shot("05-confirm-375");
 await js(`document.getElementById("delete-no").click()`);
-check("Cancel keeps the history", await js(`document.getElementById("delete-confirm").hidden && document.querySelectorAll("#history tbody tr").length === 2 && document.activeElement.id === "delete-history"`));
+check("Cancel keeps the history", await js(`document.getElementById("delete-confirm").hidden && document.querySelectorAll("#history tbody tr").length === ${n} && document.activeElement.id === "delete-history"`));
 await js(`document.getElementById("delete-history").click()`);
 await js(`document.getElementById("delete-yes").click()`);
-check("Delete removes it", await waitFor(`document.getElementById("history-status").textContent === "Deleted 2 entries." && document.getElementById("history").hidden`));
+check("Delete removes it", await waitFor(`document.getElementById("history-status").textContent === "Deleted ${n} entries." && document.getElementById("history").hidden`));
 const serverSide = await js(`fetch("/api/history").then(r => r.json())`);
 check("the server's history is empty", serverSide.entries && serverSide.entries.length === 0, JSON.stringify(serverSide));
 await shot("06-deleted-375");

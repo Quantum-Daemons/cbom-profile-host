@@ -24,6 +24,9 @@ COPY submodules/pkic-cbom/LICENSE /app/pkic-cbom/LICENSE
 COPY submodules/pkic-cbom/docs/methodology/*.py submodules/pkic-cbom/docs/methodology/*.json \
      /app/pkic-cbom/docs/methodology/
 COPY submodules/pkic-cbom/docs/methodology/policies/ /app/pkic-cbom/docs/methodology/policies/
+# The CycloneDX 2.0 schema that pkic/cbom pins (Apache-2.0, with its LICENSE),
+# where scanner_to_profile.py reads it: ../../tests/schemas from its directory.
+COPY submodules/pkic-cbom/tests/schemas/cyclonedx-2.0/ /app/pkic-cbom/tests/schemas/cyclonedx-2.0/
 
 ENV CBOM_HOST_TOOLS_DIR=/app/pkic-cbom/docs/methodology \
     CBOM_HOST_TOOL_COMMIT=$PKIC_CBOM_COMMIT \

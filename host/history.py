@@ -1,8 +1,9 @@
 """Per-user history: one JSON file per user in the data directory.
 
-An entry holds the SHA-256 of the uploaded CBOM, the UTC date, the tool commit,
-and for each tool its exit status and the counts read from its own output.
-Nothing of the CBOM or the answers file itself is written here.
+An entry holds the SHA-256 of the uploaded CBOM (and of the answers file, when
+one was sent), the UTC date, the tool commit, and for each tool its exit status
+and the counts read from its own output. Nothing of the CBOM or the answers
+file itself is written here.
 """
 
 import datetime
@@ -50,8 +51,14 @@ def clean_entry(entry):
             if counts is not None:
                 out[key] = counts
         steps.append(out)
-    return {"sha256": entry["sha256"], "date": entry["date"],
-            "toolCommit": entry["toolCommit"], "steps": steps}
+    kept = {"sha256": entry["sha256"], "date": entry["date"], "toolCommit": entry["toolCommit"]}
+    if "answersSha256" in entry:
+        value = entry["answersSha256"]
+        if not (isinstance(value, str) and HEX64.match(value)):
+            raise ValueError("not a history entry")
+        kept["answersSha256"] = value
+    kept["steps"] = steps
+    return kept
 
 
 class History:

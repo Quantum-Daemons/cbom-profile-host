@@ -47,17 +47,18 @@
       <img src="/static/flow.svg" alt="" width="360" height="640">
       <figcaption>
         <ol>
-          <li>You upload a CycloneDX CBOM (1.6, 1.7 or 2.0, JSON).</li>
-          <li><code>cdx17_to_20.py</code> converts a 1.6 or 1.7 document to 2.0 (only for
-              1.x).</li>
-          <li><code>scanner_to_profile.py</code> turns the answers file into the profile form
-              of the document (only with an answers file, and only when the pinned commit has
-              the tool).</li>
+          <li>You upload a CycloneDX CBOM (1.6, 1.7 or 2.0, JSON) and, if you like, an answers
+              file.</li>
+          <li><code>cdx17_to_20.py</code> converts a 1.6 or 1.7 document to 2.0 (only for 1.x
+              sent without an answers file).</li>
+          <li><code>scanner_to_profile.py</code> reads the CBOM as sent and the answers file,
+              and writes the profile form of the document (only with an answers file). If it
+              refuses the input, the run stops there and its message is shown.</li>
           <li><code>validate_cbom.py</code> validates the document against the profile.</li>
           <li><code>evaluate_policy.py</code> evaluates the algorithm transition policy.</li>
           <li>The run's temporary directory, with your files, is deleted. The history keeps
-              the CBOM's SHA-256, the date, the tool commit, each tool's exit status and the
-              counts of findings.</li>
+              the SHA-256 of the CBOM and of the answers file, the date, the tool commit, each
+              tool's exit status and the counts of findings.</li>
         </ol>
         <p class="hint">Each tool runs in the sandbox described below. Steps drawn with a
            dashed border run only in some cases.</p>
@@ -111,7 +112,8 @@
       <caption class="visually-hidden">Your runs, newest first</caption>
       <thead>
         <tr><th scope="col">Date (UTC)</th><th scope="col">SHA-256 of the CBOM</th>
-            <th scope="col">Tool commit</th><th scope="col">Exit status and counts, by tool</th></tr>
+            <th scope="col">SHA-256 of the answers file</th><th scope="col">Tool commit</th>
+            <th scope="col">Exit status and counts, by tool</th></tr>
       </thead>
       <tbody></tbody>
     </table>

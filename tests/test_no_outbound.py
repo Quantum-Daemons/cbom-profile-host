@@ -11,7 +11,7 @@ import time
 import unittest
 
 import helpers
-from helpers import CBOM_17, NAME, PASSWORD, b64
+from helpers import CBOM_17, NAME, PASSWORD, SCANNER_FIXTURES, b64
 
 from host import users
 
@@ -68,6 +68,12 @@ class NoOutboundTests(unittest.TestCase):
                                     cookie)
         self.assertEqual(status, 200, data)
         self.assertEqual(len(data["steps"]), 4)
+        # With an answers file, scanner_to_profile.py runs as well.
+        status, _, data = self.call("POST", "/api/evaluate", {
+            "cbom": b64(os.path.join(SCANNER_FIXTURES, "source-scan-1.6.cdx.json")),
+            "answers": b64(os.path.join(SCANNER_FIXTURES, "answers-complete.json"))}, cookie)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["steps"][0]["tool"], "scanner_to_profile.py")
         self.call("GET", "/api/history", cookie=cookie)
         self.assertEqual(helpers.read_text(self.events), "")
 

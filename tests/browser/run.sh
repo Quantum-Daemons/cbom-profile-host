@@ -58,4 +58,4 @@ if [ -z "$ready" ]; then
   exit 1
 fi
 node "$here/check.mjs" "$devtools" "http://127.0.0.1:$port" "$work/password" \
-  "$repo/tests/fixtures" "$shots"
+  "$repo/tests/fixtures" "$shots" "$repo/submodules/pkic-cbom/tests/fixtures/scanner"

@@ -28,10 +28,6 @@ class UploadLimitTests(ServerCase):
         patcher = mock.patch.object(tools, "run_pipeline", side_effect=AssertionError("ran"))
         patcher.start()
         self.addCleanup(patcher.stop)
-        # The answers file's own checks apply once the converter is there.
-        patcher = mock.patch.object(self.app.toolset, "has_scanner", True)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def post(self, body=None, **kw):
         return self.request("POST", "/api/evaluate", body, cookie=self.cookie, **kw)
@@ -83,11 +79,35 @@ class UploadLimitTests(ServerCase):
                 self.assertRefused(422, self.post({"cbom": b64(doc(specVersion=version)),
                                                    "answers": None}))
 
-    def test_answers_without_the_converter_are_refused_first(self):
-        with mock.patch.object(self.app.toolset, "has_scanner", False):
-            status, _, data = self.post({"cbom": b64(doc()), "answers": b64(b"{}")})
-        self.assertEqual(status, 400)
-        self.assertIn("cannot be used yet", data["error"])
+    def test_answers_must_be_strict_json(self):
+        # Refused before the converter sees them: a key twice in one object
+        # (json.loads would keep the last one), NaN and Infinity, which JSON
+        # does not have, and anything that is not one JSON object in UTF-8.
+        for raw, says in ((b'{"producer": {"name": "a", "name": "b"}}', 'the key "name" appears twice'),
+                          (b'{"coverage": "all", "coverage": "partial"}', 'the key "coverage" appears twice'),
+                          (b'{"x": NaN}', "NaN is not JSON"),
+                          (b'{"x": [-Infinity]}', "-Infinity is not JSON"),
+                          (b'{"producer": ', "not a JSON file"),
+                          (b'["producer"]', "not a JSON object"),
+                          (b'\xef\xbb\xbf{}', "not a JSON file"),
+                          (b'{"name": "\xff"}', "not a JSON file"),
+                          (b"[" * 200 + b"]" * 200, "not a JSON object")):
+            with self.subTest(raw=raw[:40]):
+                status, _, data = self.post({"cbom": b64(doc()), "answers": b64(raw)})
+                self.assertEqual(status, 422, data)
+                self.assertTrue(data["error"].startswith("the answers file"), data["error"])
+                self.assertIn(says, data["error"])
+
+    def test_the_same_constructs_in_the_cbom_are_left_to_the_tools(self):
+        # Only the answers file is parsed strictly here; a CBOM is read as
+        # before and judged by the tools.
+        seen = []
+        with mock.patch.object(tools, "run_pipeline",
+                               side_effect=lambda *a, **k: seen.append(a) or []):
+            raw = b'{"bomFormat": "CycloneDX", "specVersion": "1.7", "version": 1, "version": 2}'
+            status, _, data = self.post({"cbom": b64(raw), "answers": None})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(seen[0][2], raw)
 
     def test_get_is_not_a_run(self):
         self.assertEqual(self.request("GET", "/api/evaluate", cookie=self.cookie)[0], 405)

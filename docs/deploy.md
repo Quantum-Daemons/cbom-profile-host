@@ -18,7 +18,71 @@ docker build \
 
 The build fetches nothing beyond the base image. It copies the service and,
 from the pinned pkic/cbom commit, `docs/methodology/*.py`, `*.json` and
-`policies/`, with pkic/cbom's licence.
+`policies/`, with pkic/cbom's licence, and `tests/schemas/cyclonedx-2.0/`,
+the CycloneDX 2.0 schema that `scanner_to_profile.py` reads (Apache-2.0, with
+its licence).
+
+The pinned commit is `c552843f94318c4e5d74be8eb164265c5668e19a` (pkic/cbom
+`main`, 13 December 2026: pkic/cbom#126, the first with
+`scanner_to_profile.py`). The service refuses to start if any of the tools it
+runs, or the schema files, are missing.
+
+## What a run does
+
+`POST /api/evaluate` takes `{"cbom": <base64>, "answers": <base64> or null}`
+(after a login; the page sends it). The CBOM is CycloneDX 1.6, 1.7 or 2.0 as
+JSON, at most `CBOM_HOST_MAX_CBOM_BYTES`; the answers file is described in
+pkic/cbom's `docs/methodology/scanner-to-profile.md`, at most
+`CBOM_HOST_MAX_ANSWERS_BYTES` (256 KiB). Each is written to the run's
+temporary directory as `cbom.json` and `answers.json`.
+
+| Upload | Steps, in order |
+|---|---|
+| a 2.0 CBOM | `validate_cbom.py` (text, then `--json`), `evaluate_policy.py` |
+| a 1.x CBOM | `cdx17_to_20.py`, then the same on `cbom-2.0.json` |
+| a CBOM and an answers file | `scanner_to_profile.py cbom.json answers.json cbom-profile.json --profile profile-interface-disclosure.rules.json`, then the same on `cbom-profile.json` |
+
+With answers, the CBOM goes to `scanner_to_profile.py` as it was uploaded,
+1.x included. The converter converts 1.x itself (with `cdx17_to_20.py`'s
+`convert()`) and notes each element whose name evidence that conversion
+drops; it can take a 1.x document without a subject, which
+`cdx17_to_20.py`'s command line refuses, when the answers name one; and its
+output points to the uploaded document by BOM-Link and SHA-256 (when the
+upload has a serial number and version).
+
+The run stops after `cdx17_to_20.py` if it does not exit 0, and after
+`scanner_to_profile.py` if it exits neither 0 nor 1 (its status is otherwise
+the validator's: conforms, does not conform).
+
+Responses:
+
+- **200**: `sha256` (of the CBOM), `answersSha256` (with answers), `date`,
+  `toolCommit`, `steps` (for each: `tool`, `args`, `exit`, `stdout`, `stderr`,
+  `timedOut`, `truncated`, and `outputFile` with the document a converter
+  wrote) and `history`, the entry kept. The tools' output is as they printed
+  it; nothing is added or reworded.
+- **422 from the converter**: when `scanner_to_profile.py` exits 2 and its
+  stderr starts `INPUT: `, the body is `error` (that stderr, unchanged),
+  `tool`, `exit`, the two SHA-256, `date`, `toolCommit` and `history`. No
+  other tool runs.
+- **400, 413, 422 before any tool runs**: a file over its limit (413); a file that
+  is not base64 (400) or not one JSON object in UTF-8, a CBOM that is not
+  CycloneDX 1.6, 1.7 or 2.0 (422). The answers file is parsed strictly: a key
+  that appears twice in one object, and `NaN`, `Infinity` and `-Infinity`,
+  are refused too (422). A CBOM is left to the tools on those points.
+- **503**: the sandbox is not available, or `CBOM_HOST_MAX_PARALLEL_RUNS`
+  runs have been going for the 30 s the request waits.
+
+The history entry has the same fields for a 200 and a converter's 422: the
+SHA-256 of the CBOM and of the answers file, the date, the tool commit, and
+each tool's exit status, with the counts read from the validator's `--json`
+report and the policy evaluator's summary.
+
+The image has no `jsonschema` (the service uses Python's standard library
+only), so `scanner_to_profile.py` does not validate the documents against
+the CycloneDX 2.0 schema, and says so in its own output ("schema not
+checked"); it still reads the schema's component and reference types and
+refuses answers outside them.
 
 ## The kernel: Landlock
 
@@ -99,6 +163,19 @@ cbom.example.org {
 }
 ```
 
+## Checking an image
+
+```sh
+tests/image/check.sh cbom-profile-host seccomp-cbom-profile-host.json
+```
+
+runs the image as above with a throwaway user and volume, on a loopback
+port (plain HTTP, so with `CBOM_HOST_COOKIE_SECURE=0`): a CBOM alone, a
+scan with answers `scanner_to_profile.py` takes, and two it refuses, all from
+the repository's and pkic/cbom's test fixtures. It then checks that nothing
+is left in the container's `/tmp`, and removes the container and the volume.
+The CI runs it on every change.
+
 ## Settings
 
 All are environment variables; the image sets the first five.
@@ -161,7 +238,9 @@ prlimit ... unshare --user --map-root-user --net \
   executable, its standard library, and the directories of the shared
   libraries and locale data it maps (found at start-up from
   `/proc/self/maps` of an interpreter that has imported what the tools
-  import), and read the pinned tools. It may read, write, truncate and remove
+  import), and read the pinned tools and the CycloneDX 2.0 schema directory
+  `scanner_to_profile.py` reads (`../../tests/schemas/cyclonedx-2.0` from the
+  tools; nothing else of pkic/cbom). It may read, write, truncate and remove
   files only in its own run directory, where nothing can be run. It cannot
   open the users file, the history, the service's code, another run's
   directory or anything in `/proc`, nor link or rename a file into its run
