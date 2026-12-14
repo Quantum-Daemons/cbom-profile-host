@@ -107,6 +107,9 @@ class ChildFilesTests(unittest.TestCase):
         pid = os.getpid()
         paths = [self.other_cbom, self.other, self.tmp_root, self.root,
                  os.path.join(helpers.REPO, "README.md"),
+                 # Of pkic/cbom, only the tools and the schema can be read.
+                 os.path.join(helpers.UPSTREAM_FIXTURES, "scanner", "answers-complete.json"),
+                 os.path.dirname(helpers.toolset().schema_dir),
                  os.path.join(helpers.REPO, "host", "server.py"), tools.CONFINE,
                  "/etc/passwd", "/proc/%d/cmdline" % pid, "/proc/%d/environ" % pid,
                  "/proc/%d/fd" % pid, "/proc/self/status", "/"]
@@ -114,8 +117,11 @@ class ChildFilesTests(unittest.TestCase):
 
     def test_the_child_can_read_the_tools_and_its_python(self):
         m = helpers.config.DEFAULT_TOOLS_DIR
-        paths = [m, os.path.join(m, tools.VALIDATE), os.path.join(m, tools.POLICY),
-                 os.path.realpath(os.__file__), self.work]
+        schema = helpers.toolset().schema_dir
+        paths = [m, os.path.join(m, tools.VALIDATE), os.path.join(m, tools.SCANNER),
+                 os.path.join(m, tools.POLICY), schema,
+                 os.path.join(schema, tools.SCHEMA_FILES[0]), os.path.realpath(os.__file__),
+                 self.work]
         self.assertEqual(self.reach(*paths), {p: "ok" for p in paths})
 
     def test_the_child_reads_writes_and_removes_in_its_run_dir(self):
@@ -299,6 +305,7 @@ class StatusShowsTheConfinementTests(ServerCase):
         self.assertTrue(landlock["ok"])
         self.assertEqual(landlock["abi"], helpers.landlock_abi())
         self.assertIn("the pinned pkic/cbom tools", landlock["readOnly"])
+        self.assertIn("the CycloneDX 2.0 schema pinned by pkic/cbom", landlock["readOnly"])
         self.assertIn(os.path.realpath(sys.executable), landlock["readOnly"])
         for path in landlock["readOnly"]:
             for secret in (self.cfg.data_dir, self.cfg.users_file, self.tmp_dir):

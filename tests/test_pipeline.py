@@ -176,39 +176,6 @@ class PipelineTests(ServerCase):
         for needle in strings(json.loads(helpers.read_text(CBOM_17))):
             self.assertNotIn(needle, text)
 
-    def test_an_answers_file_is_refused_while_the_converter_is_missing(self):
-        if self.app.toolset.has_scanner:
-            self.skipTest("the pinned commit has scanner_to_profile.py")
-        answers = b'{"subject": {"name": "a name only the answers carry"}}'
-        with mock.patch.object(tools, "run_pipeline", side_effect=AssertionError("ran")):
-            status, _, data = self.request("POST", "/api/evaluate",
-                                           {"cbom": b64(CBOM_20), "answers": b64(answers)},
-                                           cookie=self.cookie)
-        self.assertEqual(status, 400)
-        self.assertIn("cannot be used yet", data["error"])
-        self.assertIn("scanner_to_profile.py", data["error"])
-        self.assertIn("Send the CBOM alone", data["error"])
-        # Nothing was kept of the refused request, and nothing was left behind.
-        self.assertEqual(self.request("GET", "/api/history", cookie=self.cookie)[2],
-                         {"entries": []})
-        self.assertEqual(os.listdir(self.tmp_dir), [])
-        # The same CBOM alone is run.
-        self.assertEqual(len(self.run_cbom(CBOM_20)["steps"]), 3)
-
-    def test_the_pipeline_itself_refuses_answers_without_the_converter(self):
-        if self.app.toolset.has_scanner:
-            self.skipTest("the pinned commit has scanner_to_profile.py")
-        with self.assertRaises(ValueError):
-            tools.run_pipeline(self.app.toolset, self.app.sandbox, helpers.read_bytes(CBOM_20),
-                               "2.0", b"{}", "2026-12-13", 30, self.tmp_dir)
-        self.assertEqual(os.listdir(self.tmp_dir), [])
-
-    def test_the_status_says_whether_answers_can_be_used(self):
-        status, _, data = self.request("GET", "/api/status", cookie=self.cookie)
-        self.assertEqual(data["scannerToProfile"], self.app.toolset.has_scanner)
-        self.assertEqual(data["scannerToProfile"],
-                         os.path.isfile(os.path.join(self.app.toolset.dir, tools.SCANNER)))
-
     def test_the_history_holds_no_cbom_content(self):
         self.run_cbom(CBOM_17)
         self.run_cbom(CBOM_20)
@@ -260,47 +227,6 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(e, {"sha256": "0" * 64, "date": "2026-12-13", "toolCommit": "unknown",
                                  "steps": [{"tool": "validate_cbom.py", "exit": 1,
                                             "failedRows": {"MUST": 1}}]})
-
-
-class ConverterPathTests(ServerCase):
-    """Runs only when CBOM_HOST_TEST_SCANNER_TOOLS names a pkic/cbom methodology
-    directory that has scanner_to_profile.py (pkic/cbom#126 is not merged yet)."""
-
-    def setUp(self):
-        d = os.environ.get("CBOM_HOST_TEST_SCANNER_TOOLS")
-        if not d or not os.path.isfile(os.path.join(d, tools.SCANNER)):
-            self.skipTest("CBOM_HOST_TEST_SCANNER_TOOLS is not set")
-        helpers.require_sandbox(self)
-        self.config_overrides = {"tools_dir": d}
-        super().setUp()
-        self.cookie = self.login()
-
-    def test_answers_go_through_the_converter(self):
-        answers = json.dumps({
-            "subject": {"type": "product", "name": "TLS Lab", "version": "1",
-                        "identifier": "tag:example.org,2026:tls-lab", "author": "Example"},
-            "lifecycleStage": "implemented", "coverage": "partial",
-            "interfaces": [{"bom-ref": "iface-tls", "name": "TLS", "interfaceType": "service",
-                            "endpointRoles": {"client": "browser", "server": "lab"},
-                            "uses": ["x25519"]}]}).encode()
-        status, _, data = self.request("POST", "/api/evaluate",
-                                       {"cbom": b64(CBOM_17), "answers": b64(answers)},
-                                       cookie=self.cookie)
-        self.assertEqual(status, 200, data)
-        self.assertEqual([s["tool"] for s in data["steps"]],
-                         ["cdx17_to_20.py", "scanner_to_profile.py", "validate_cbom.py",
-                          "validate_cbom.py", "evaluate_policy.py"])
-        scanner = data["steps"][1]
-        self.assertEqual(scanner["args"], ["cbom-2.0.json", "answers.json", "cbom-profile.json"])
-        self.assertIn("outputFile", scanner)
-        self.assertEqual(data["steps"][2]["args"][0], "cbom-profile.json")
-        self.assertEqual(os.listdir(self.tmp_dir), [])
-        history_text = helpers.read_text(os.path.join(self.cfg.data_dir, "history",
-                                                      NAME + ".json"))
-        self.assertNotIn("tag:example.org,2026:tls-lab", history_text)
-        self.assertEqual([s["tool"] for s in json.loads(history_text)["entries"][0]["steps"]],
-                         ["cdx17_to_20.py", "scanner_to_profile.py", "validate_cbom.py",
-                          "evaluate_policy.py"])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,8 @@ are refused, unless CBOM_HOST_ALLOW_NO_SANDBOX=1 says to run without the
 sandbox (local development).
 
 Outputs are returned as the tools printed them. The only things read out of
-them are the exit status and the counts kept in the history.
+them are the exit status, the counts kept in the history, and whether
+scanner_to_profile.py refused its input (its stderr starts with "INPUT: ").
 """
 
 import hashlib
@@ -37,7 +38,17 @@ EVALUATE = "evaluate_policy.py"
 PROFILE = "profile-interface-disclosure.rules.json"
 POLICY = os.path.join("policies", "policy-algorithm-transition.policy.json")
 CLASSIFICATION = os.path.join("policies", "pkic-example-algorithms.classification.json")
-REQUIRED = (CONVERT, VALIDATE, EVALUATE, PROFILE, POLICY, CLASSIFICATION)
+REQUIRED = (CONVERT, SCANNER, VALIDATE, EVALUATE, PROFILE, POLICY, CLASSIFICATION)
+# scanner_to_profile.py reads the CycloneDX 2.0 schema that pkic/cbom pins, at
+# this path from its own directory: the component and external reference types
+# it checks the answers against, and, when jsonschema is installed, the schema
+# itself. Without the files it skips those checks, so they are required here.
+SCHEMA_DIR = os.path.join(os.pardir, os.pardir, "tests", "schemas", "cyclonedx-2.0")
+SCHEMA_FILES = ("cyclonedx-2.0-bundled.schema.json", "cryptography-defs.schema.json",
+                "behavior-taxonomy.schema.json", "spdx.schema.json")
+# Its exit status for a refused input; its stderr then starts with this.
+SCANNER_REFUSED = 2
+INPUT_PREFIX = "INPUT: "
 
 MAX_STREAM = 8 * 1024 * 1024
 LIMITS = ["--cpu=120", "--as=2147483648", "--fsize=268435456", "--nofile=64"]
@@ -67,7 +78,7 @@ print(json.dumps({"interfaces": names, "connect": result}))
 # and the files it maps (shared libraries, locale data).
 MAPS_PROBE = r"""
 import json, os, sys
-import copy, datetime, hashlib, re
+import contextlib, copy, datetime, glob, hashlib, io, re, traceback, uuid
 files = set()
 with open("/proc/self/maps", encoding="utf-8") as fh:
     for line in fh:
@@ -199,17 +210,27 @@ class Toolset:
         missing = [f for f in REQUIRED if not os.path.isfile(os.path.join(self.dir, f))]
         if missing:
             raise SystemExit("pkic/cbom tools not found in %s: %s" % (self.dir, ", ".join(missing)))
+        # The kernel resolves the converter's "../.." from where its directory
+        # really is, and so does realpath.
+        self.schema_dir = os.path.realpath(os.path.join(self.dir, SCHEMA_DIR))
+        missing = [f for f in SCHEMA_FILES if not os.path.isfile(os.path.join(self.schema_dir, f))]
+        if missing:
+            raise SystemExit("the CycloneDX 2.0 schema that %s reads is not in %s: %s"
+                             % (SCANNER, self.schema_dir, ", ".join(missing)))
         self.commit = commit or read_commit(self.dir) or "unknown"
-        # The converter from a scanner's CBOM (pkic/cbom#126) is used only when
-        # the pinned commit has it.
-        self.has_scanner = os.path.isfile(os.path.join(self.dir, SCANNER))
-        files = list(REQUIRED) + ([SCANNER] if self.has_scanner else [])
+        files = list(REQUIRED) + [os.path.join(SCHEMA_DIR, f) for f in SCHEMA_FILES]
         digest = hashlib.sha256()
         for f in sorted(files):
             with open(os.path.join(self.dir, f), "rb") as fh:
                 digest.update(f.encode() + b"\0" + hashlib.sha256(fh.read()).digest())
         self.files_sha256 = digest.hexdigest()
         self.files = sorted(files)
+
+    @property
+    def read_only(self):
+        """What the tools may read besides the Python install: the tools'
+        directory and the schema the converter reads."""
+        return [self.dir, self.schema_dir]
 
     def path(self, name):
         return os.path.join(self.dir, name)
@@ -341,9 +362,9 @@ def _probe_landlock(prefix, net_ok, read_only, protect, tmp_root):
     return argv, {"ok": True, "abi": abi, "readOnly": trees,
                   "readWrite": "the run's own temporary directory",
                   "denies": _denies(abi), "notCovered": _not_covered(abi),
-                  "detail": "Landlock ABI %d: the tools can read only the Python install and "
-                            "the pinned tools, and write only in their own run directory; also "
-                            "denied: %s" % (abi, denied)}
+                  "detail": "Landlock ABI %d: the tools can read only the Python install, "
+                            "the pinned tools and the schema they read, and write only in their "
+                            "own run directory; also denied: %s" % (abi, denied)}
 
 
 def _run_landlock_probe(prefix, argv, read_only, protect, root):
@@ -408,9 +429,10 @@ class Sandbox:
         """Check both layers by running probes through them.
 
         read_only: directories the tools may read besides the Python install
-        (the pinned tools). protect: paths that must stay out of reach (the
-        data directory, the users file); the start-up probe checks that the
-        child cannot open them."""
+        (Toolset.read_only: the pinned tools and the schema they read).
+        protect: paths that must stay out of reach (the data directory, the
+        users file); the start-up probe checks that the child cannot open
+        them."""
         prlimit = shutil.which("prlimit")
         limits = [prlimit] + LIMITS if prlimit else []
         prefix, net_detail = _probe_network(limits)
@@ -487,17 +509,23 @@ def run_pipeline(toolset, sandbox, cbom_bytes, spec_version, answers_bytes, date
                  timeout, tmp_root=None):
     """Run the tools on one upload and return their steps, in order.
 
+    Without answers, a 1.x CBOM is converted with cdx17_to_20.py, and the
+    validator and the policy evaluator read the 2.0 document. With answers,
+    scanner_to_profile.py reads the CBOM as uploaded (it converts 1.x itself,
+    and its output points to the uploaded document by SHA-256) and the
+    answers, and the validator and the evaluator read the document it writes.
+    The run stops after cdx17_to_20.py if it does not exit 0, and after
+    scanner_to_profile.py if it exits neither 0 nor 1.
+
     The uploaded CBOM and answers are written only to a temporary directory,
     which is removed before this function returns."""
-    if answers_bytes is not None and not toolset.has_scanner:
-        raise ValueError("an answers file needs scanner_to_profile.py, which the pinned "
-                         "commit does not have")
     steps = []
     work = tempfile.mkdtemp(prefix="run-", dir=tmp_root or None)
     try:  # mkdtemp makes the directory readable by this user only
         with open(os.path.join(work, "cbom.json"), "wb") as fh:
             fh.write(cbom_bytes)
         doc = "cbom.json"
+        profile, policy = toolset.path(PROFILE), toolset.path(POLICY)
 
         def step(tool, args, output_file=None, output_on=(0,)):
             result = run_child(sandbox, _python(toolset, tool, *args), work, timeout)
@@ -510,29 +538,40 @@ def run_pipeline(toolset, sandbox, cbom_bytes, spec_version, answers_bytes, date
             steps.append(entry)
             return result
 
-        if spec_version.startswith("1."):
+        if answers_bytes is not None:
+            with open(os.path.join(work, "answers.json"), "wb") as fh:
+                fh.write(answers_bytes)
+            # Its exit status is the validator's (0 conforms, 1 does not), or
+            # 2 for a refused input, 3 and 4 as the validator's.
+            r = step(SCANNER, ["cbom.json", "answers.json", "cbom-profile.json",
+                               "--profile", profile], "cbom-profile.json", output_on=(0, 1))
+            if r["exit"] not in (0, 1):
+                return steps
+            doc = "cbom-profile.json"
+        elif spec_version.startswith("1."):
             r = step(CONVERT, ["cbom.json", "cbom-2.0.json"], "cbom-2.0.json")
             if r["exit"] != 0:
                 return steps
             doc = "cbom-2.0.json"
 
-        if answers_bytes is not None:
-            with open(os.path.join(work, "answers.json"), "wb") as fh:
-                fh.write(answers_bytes)
-            # Its exit status is the validator's: 0 conforms, 1 does not.
-            r = step(SCANNER, [doc, "answers.json", "cbom-profile.json"], "cbom-profile.json",
-                     output_on=(0, 1))
-            if r["exit"] not in (0, 1):
-                return steps
-            doc = "cbom-profile.json"
-
-        profile, policy = toolset.path(PROFILE), toolset.path(POLICY)
         step(VALIDATE, [doc, profile, "--as-of", date])
         step(VALIDATE, [doc, profile, "--as-of", date, "--json"])
         step(EVALUATE, [policy, doc, "--date", date])
         return steps
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def refused_input(steps):
+    """The converter's message when it refused its input (exit 2, stderr
+    starting "INPUT: "), as it printed it; otherwise None."""
+    if not steps:
+        return None
+    last = steps[-1]
+    if (last["tool"] == SCANNER and last["exit"] == SCANNER_REFUSED
+            and last["stderr"].startswith(INPUT_PREFIX)):
+        return last["stderr"]
+    return None
 
 
 def history_steps(steps):

@@ -4,10 +4,11 @@
     GET    /healthz          "ok", for the container's health check
     POST   /auth/login       {"name", "password"} -> session cookie
     POST   /auth/logout
-    GET    /api/status       tool commit, converter, sandbox, limits
+    GET    /api/status       tool commit, tool files, sandbox, limits
     POST   /api/evaluate     {"cbom": <base64>, "answers": <base64> | null}
-                             (answers only when the pinned commit has
-                             scanner_to_profile.py)
+                             200: the tools' steps, as they printed them;
+                             422: scanner_to_profile.py refused the input,
+                             with its message as it printed it
     GET    /api/history      this user's history
     DELETE /api/history      delete this user's history
 
@@ -57,10 +58,6 @@ STATUS_TEXT = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidd
                413: "Content Too Large", 415: "Unsupported Media Type",
                422: "Unprocessable Content", 429: "Too Many Requests",
                500: "Internal Server Error", 503: "Service Unavailable"}
-
-
-ANSWERS_NOT_YET = ("the answers file cannot be used yet: the pinned pkic/cbom commit has no "
-                   "scanner_to_profile.py to read it. Send the CBOM alone.")
 
 
 class HTTPError(Exception):
@@ -210,7 +207,6 @@ class App:
             "toolCommit": self.toolset.commit,
             "toolFiles": self.toolset.files,
             "toolFilesSha256": self.toolset.files_sha256,
-            "scannerToProfile": self.toolset.has_scanner,
             "sandbox": {"mode": self.sandbox.mode, "detail": self.sandbox.detail,
                         "network": self.sandbox.info.get("network"),
                         "landlock": self._landlock_status()},
@@ -226,13 +222,17 @@ class App:
             return None
         out = dict(found)
         if "readOnly" in out:
-            # The tools directory is named as such, not by where it is here.
-            tools_dir = os.path.realpath(self.toolset.dir)
-            out["readOnly"] = ["the pinned pkic/cbom tools" if p == tools_dir else p
-                               for p in out["readOnly"]]
+            # The tools directory and the schema are named as such, not by
+            # where they are here.
+            names = {os.path.realpath(self.toolset.dir): "the pinned pkic/cbom tools",
+                     self.toolset.schema_dir: "the CycloneDX 2.0 schema pinned by pkic/cbom"}
+            out["readOnly"] = [names.get(p, p) for p in out["readOnly"]]
         return out
 
-    def _decode(self, value, limit, what):
+    def _decode(self, value, limit, what, strict=False):
+        """The bytes of a base64 JSON file, and the object they parse to.
+        strict also refuses an object that repeats a key and the non-standard
+        constants NaN, Infinity and -Infinity."""
         if not isinstance(value, str):
             raise HTTPError(400, "%s: expected a base64 string" % what)
         if len(value) > (limit + 2) * 4 // 3 + 4:
@@ -243,8 +243,12 @@ class App:
             raise HTTPError(400, "%s: not base64" % what) from None
         if len(raw) > limit:
             raise HTTPError(413, "%s is larger than %d bytes" % (what, limit))
+        hooks = ({"object_pairs_hook": _unique_keys, "parse_constant": _no_constant}
+                 if strict else {})
         try:
-            doc = json.loads(raw.decode("utf-8"))
+            doc = json.loads(raw.decode("utf-8"), **hooks)
+        except _Strict as exc:
+            raise HTTPError(422, "%s: %s" % (what, exc)) from None
         except (UnicodeDecodeError, ValueError, RecursionError):
             raise HTTPError(422, "%s is not a JSON file in UTF-8" % what) from None
         if not isinstance(doc, dict):
@@ -257,8 +261,6 @@ class App:
         body = self._body(environ, self.cfg.max_body_bytes)
         if set(body) - {"cbom", "answers"} or "cbom" not in body:
             raise HTTPError(400, "send {\"cbom\": ..., \"answers\": ... or null}")
-        if body.get("answers") is not None and not self.toolset.has_scanner:
-            raise HTTPError(400, ANSWERS_NOT_YET)
         cbom_raw, cbom = self._decode(body["cbom"], self.cfg.max_cbom_bytes, "the CBOM")
         if "CycloneDX" not in (cbom.get("bomFormat"), cbom.get("specFormat")):
             raise HTTPError(422, "the CBOM is not a CycloneDX document")
@@ -268,7 +270,7 @@ class App:
         answers_raw = None
         if body.get("answers") is not None:
             answers_raw, _ = self._decode(body["answers"], self.cfg.max_answers_bytes,
-                                          "the answers file")
+                                          "the answers file", strict=True)
         del body, cbom
         if not self.runs.acquire(timeout=30):
             raise HTTPError(503, "busy; try again shortly")
@@ -279,15 +281,38 @@ class App:
                                        self.cfg.tmp_dir or None)
         finally:
             self.runs.release()
-        sha256 = hashlib.sha256(cbom_raw).hexdigest()
-        entry = self.history.add(name, {"sha256": sha256, "date": date,
-                                        "toolCommit": self.toolset.commit,
-                                        "steps": tools.history_steps(steps)})
+        head = {"sha256": hashlib.sha256(cbom_raw).hexdigest(), "date": date,
+                "toolCommit": self.toolset.commit}
+        if answers_raw is not None:
+            head["answersSha256"] = hashlib.sha256(answers_raw).hexdigest()
+        entry = self.history.add(name, dict(head, steps=tools.history_steps(steps)))
         for s in steps:
             if "args" in s:
                 s["args"] = tools.display_args(self.toolset, s["args"])
-        return _json(200, {"sha256": sha256, "date": date, "toolCommit": self.toolset.commit,
-                           "steps": steps, "history": entry})
+        refused = tools.refused_input(steps)
+        if refused is not None:
+            # The converter's own message, unchanged; nothing else of the run
+            # is returned or kept.
+            return _json(422, dict(head, error=refused, tool=tools.SCANNER,
+                                   exit=steps[-1]["exit"], history=entry))
+        return _json(200, dict(head, steps=steps, history=entry))
+
+
+class _Strict(ValueError):
+    pass
+
+
+def _unique_keys(pairs):
+    seen = set()
+    for key, _value in pairs:
+        if key in seen:
+            raise _Strict("the key %s appears twice in one object" % json.dumps(key)[:80])
+        seen.add(key)
+    return dict(pairs)
+
+
+def _no_constant(name):
+    raise _Strict("%s is not JSON" % name)
 
 
 class Handler(WSGIRequestHandler):
@@ -324,7 +349,7 @@ class ThreadingServer(socketserver.ThreadingMixIn, WSGIServer):
 def build(cfg=None):
     cfg = cfg or config_mod.from_env()
     toolset = tools.Toolset(cfg.tools_dir, cfg.tool_commit)
-    sandbox = tools.Sandbox.detect(cfg.allow_no_sandbox, read_only=[toolset.dir],
+    sandbox = tools.Sandbox.detect(cfg.allow_no_sandbox, read_only=toolset.read_only,
                                    protect=[cfg.data_dir, cfg.users_file],
                                    tmp_root=cfg.tmp_dir or None)
     return App(cfg, toolset, sandbox)
@@ -358,7 +383,6 @@ def main():
     removed = app.history.purge()
     log.info("pkic/cbom tools at commit %s (files sha256 %s)", app.toolset.commit,
              app.toolset.files_sha256)
-    log.info("scanner_to_profile.py: %s", "present" if app.toolset.has_scanner else "absent")
     log.info("sandbox: %s: %s", app.sandbox.mode, app.sandbox.detail)
     if removed:
         log.info("history: %d entries past %d days removed", removed, app.cfg.retention_days)

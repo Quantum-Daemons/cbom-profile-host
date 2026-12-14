@@ -2,7 +2,12 @@ cbom-profile-host
 Copyright 2026 Quantum Daemons
 
 This project runs tools from pkic/cbom (https://github.com/pkic/cbom),
-distributed under the MIT License:
+distributed under the MIT License (below). Its container image also carries
+the CycloneDX 2.0 schema files that pkic/cbom pins (tests/schemas/cyclonedx-2.0,
+copied from CycloneDX/specification), Copyright OWASP Foundation, licensed
+under the Apache License, Version 2.0; their LICENSE file is copied with them.
+
+pkic/cbom's licence:
 
 MIT License
 

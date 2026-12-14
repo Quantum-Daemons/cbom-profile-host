@@ -112,25 +112,27 @@ function renderStatus(s) {
   kv(dl, "Tool commit", s.toolCommit);
   kv(dl, "Tool files", s.toolFiles.join(", "));
   kv(dl, "Tool files SHA-256", s.toolFilesSha256);
-  kv(dl, "scanner_to_profile.py", s.scannerToProfile ? "present" : "not in the pinned commit");
   kv(dl, "Limits", "CBOM " + s.limits.cbomBytes + " bytes, answers " + s.limits.answersBytes +
     " bytes, " + s.limits.stepTimeoutSeconds + " s per tool");
   renderSandbox(s.sandbox);
 
-  const answers = byId("answers-file");
-  answers.disabled = !s.scannerToProfile;
-  if (!s.scannerToProfile) answers.value = "";
-  byId("answers-note").textContent = s.scannerToProfile
-    ? "Read by scanner_to_profile.py, which makes the profile form of the CBOM."
-    : "Not available yet: the pinned pkic/cbom commit has no scanner_to_profile.py to read " +
-      "it. Send the CBOM alone.";
+  // The answers file's format is pkic/cbom's, described at the pinned commit.
+  const ref = /^[0-9a-f]{40}$/.test(s.toolCommit) ? s.toolCommit : "main";
+  const doc = el("a", "scanner-to-profile.md");
+  doc.href = "https://github.com/pkic/cbom/blob/" + ref + "/docs/methodology/scanner-to-profile.md";
+  byId("answers-note").replaceChildren(
+    "What only the producer knows about the CBOM's subject and interfaces, in the format of ",
+    doc, ", as JSON, at most " + s.limits.answersBytes + " bytes. With it, " +
+    "scanner_to_profile.py reads the CBOM and the answers and writes the profile form, which " +
+    "the other tools then read.");
   byId("cbom-hint").textContent = "CycloneDX 1.6, 1.7 or 2.0, as JSON, at most " +
     s.limits.cbomBytes + " bytes.";
   byId("run-button").disabled = s.sandbox.mode === "unavailable";
   byId("who").textContent = s.name;
   byId("retention").textContent =
-    "Kept for each run: the SHA-256 of the CBOM, the date, the tool commit, and each tool's " +
-    "exit status and counts. Entries older than " + s.retentionDays + " days are removed.";
+    "Kept for each run: the SHA-256 of the CBOM and of the answers file (when sent), the " +
+    "date, the tool commit, and each tool's exit status and counts. Entries older than " +
+    s.retentionDays + " days are removed.";
 }
 
 // ------------------------------------------------------------------ report
@@ -148,6 +150,7 @@ function renderSteps(r) {
   const head = byId("report-head");
   head.replaceChildren();
   kv(head, "SHA-256 of the CBOM", r.sha256);
+  if (r.answersSha256) kv(head, "SHA-256 of the answers file", r.answersSha256);
   kv(head, "Date (UTC)", r.date);
   kv(head, "Tool commit", r.toolCommit);
   const out = byId("report-steps");
@@ -209,6 +212,8 @@ async function loadHistory() {
   for (const e of entries) {
     const tr = el("tr");
     const cells = [["Date (UTC)", e.date, "date"], ["SHA-256 of the CBOM", e.sha256, "mono"],
+                   ["SHA-256 of the answers file", e.answersSha256 || "none sent",
+                    e.answersSha256 ? "mono" : ""],
                    ["Tool commit", e.toolCommit, "mono"]];
     for (const [label, v, cls] of cells) {
       const td = el("td", v, cls);
@@ -276,8 +281,7 @@ document.addEventListener("DOMContentLoaded", () => {
     button.disabled = true;
     try {
       const cbom = await readBase64(f.cbom.files[0]);
-      const answers = !f.answers.disabled && f.answers.files.length
-        ? await readBase64(f.answers.files[0]) : null;
+      const answers = f.answers.files.length ? await readBase64(f.answers.files[0]) : null;
       const r = await api("POST", "/api/evaluate", { cbom, answers });
       if (r.status === 200) {
         renderSteps(r.data);
@@ -287,6 +291,14 @@ document.addEventListener("DOMContentLoaded", () => {
       } else if (r.status === 401) {
         status.textContent = "";
         show("login");
+      } else if (r.status === 422 && r.data && r.data.tool) {
+        // The tool refused the input: its message, as it printed it. The
+        // history keeps the run's line.
+        status.textContent = "";
+        byId("report").hidden = true;
+        msg.textContent = r.data.tool + " refused the input (exit " + r.data.exit + "): " +
+          r.data.error;
+        await loadHistory();
       } else {
         status.textContent = "";
         msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status);

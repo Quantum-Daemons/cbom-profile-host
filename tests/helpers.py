@@ -20,17 +20,25 @@ from host import config, server, tools, users  # noqa: E402
 FIXTURES = os.path.join(REPO, "tests", "fixtures")
 CBOM_17 = os.path.join(FIXTURES, "tls-lab-x25519.cdx-1.7.json")
 CBOM_20 = os.path.join(FIXTURES, "pki-lab-mldsa44.cdx-2.0.json")
+# scanner_to_profile.py's own fixtures, in the pinned pkic/cbom commit.
+UPSTREAM_FIXTURES = os.path.join(REPO, "submodules", "pkic-cbom", "tests", "fixtures")
+SCANNER_FIXTURES = os.path.join(UPSTREAM_FIXTURES, "scanner")
 NAME = "tester"
 PASSWORD = "a long test password"
 
 _sandbox = None
 
 
+def toolset():
+    """The pinned pkic/cbom tools in the submodule."""
+    return tools.Toolset(config.DEFAULT_TOOLS_DIR, "")
+
+
 def sandbox():
     """The real sandbox of this machine, detected once."""
     global _sandbox
     if _sandbox is None:
-        _sandbox = tools.Sandbox.detect(allow_none=False, read_only=[config.DEFAULT_TOOLS_DIR])
+        _sandbox = tools.Sandbox.detect(allow_none=False, read_only=toolset().read_only)
     return _sandbox
 
 
