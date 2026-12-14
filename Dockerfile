@@ -6,7 +6,7 @@
 # The build fetches nothing beyond the base image: no package manager, no pip.
 
 # python:3.12-slim (Debian 13), pinned by the digest of its multi-platform index.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # The pkic/cbom commit of the copied tools, shown on the page.
 ARG PKIC_CBOM_COMMIT
