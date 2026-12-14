@@ -163,6 +163,19 @@ cbom.example.org {
 }
 ```
 
+## Checking an image
+
+```sh
+tests/image/check.sh cbom-profile-host seccomp-cbom-profile-host.json
+```
+
+runs the image as above with a throwaway user and volume, on a loopback
+port (plain HTTP, so with `CBOM_HOST_COOKIE_SECURE=0`): a CBOM alone, a
+scan with answers `scanner_to_profile.py` takes, and two it refuses, all from
+the repository's and pkic/cbom's test fixtures. It then checks that nothing
+is left in the container's `/tmp`, and removes the container and the volume.
+The CI runs it on every change.
+
 ## Settings
 
 All are environment variables; the image sets the first five.
