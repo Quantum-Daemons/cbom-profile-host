@@ -1,0 +1,11 @@
+[
+  {
+    "productReleaseUuid": "123e4567-e89b-12d3-a456-426614174000",
+    "servers": [
+      {
+        "rootUrl": "__BASE__/tea",
+        "versions": ["1.0.0"]
+      }
+    ]
+  }
+]

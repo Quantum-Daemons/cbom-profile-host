@@ -1,0 +1,79 @@
+{
+  "uuid": "123e4567-e89b-12d3-a456-426614174000",
+  "version": "2.24.3",
+  "product": "09e8c73b-ac45-4475-acac-33e6a7314e6d",
+  "createdDate": "2025-04-01T15:43:00Z",
+  "releaseDate": "2025-04-01T15:43:00Z",
+  "identifiers": [
+    {
+      "idType": "TEI",
+      "idValue": "tei://vendor.example.com/uuid/47f51950-b0e2-11f1-adc2-1a52914d44b2"
+    }
+  ],
+  "components": [
+    {
+      "uuid": "3910e0fd-aff4-48d6-b75f-8bf6b84687f0"
+    },
+    {
+      "uuid": "b844c9bd-55d6-478c-af59-954a932b6ad3",
+      "release": "da89e38e-95e7-44ca-aa7d-f3b6b34c7fab"
+    }
+  ],
+  "latestCollection": {
+    "uuid": "123e4567-e89b-12d3-a456-426614174000",
+    "version": 2,
+    "createdDate": "2025-04-01T15:43:00Z",
+    "belongsTo": "PRODUCT_RELEASE",
+    "updateReason": {
+      "type": "VEX_UPDATED",
+      "comment": "VDR file updated"
+    },
+    "artifacts": [
+      {
+        "uuid": "1cb47b95-8bf8-3bad-a5a4-0d54d86e10ce",
+        "createdDate": "2024-12-13T00:00:00Z",
+        "version": 2,
+        "name": "Build SBOM",
+        "type": "BOM",
+        "formats": [
+          {
+            "mediaType": "application/vnd.cyclonedx+xml",
+            "description": "CycloneDX SBOM (XML)",
+            "url": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-core/2.24.3/log4j-core-2.24.3-cyclonedx.xml",
+            "signatureUrl": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-core/2.24.3/log4j-core-2.24.3-cyclonedx.xml.asc",
+            "checksums": [
+              {
+                "algType": "SHA-256",
+                "algValue": "e04c9d55986d7194822eaa4f8115a77f801844d807ad6e0d454ac31dd41861e5"
+              },
+              {
+                "algType": "SHA-1",
+                "algValue": "5a7d4caef63c5c5ccdf07c39337323529eb5a770"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "uuid": "dfa35519-9734-4259-bba1-3e825cf4be06",
+        "createdDate": "2024-12-15T00:00:00Z",
+        "version": 7,
+        "name": "Vulnerability Disclosure Report",
+        "type": "VULNERABILITIES",
+        "formats": [
+          {
+            "mediaType": "application/vnd.cyclonedx+xml",
+            "description": "CycloneDX VDR (XML)",
+            "url": "https://logging.apache.org/cyclonedx/vdr.xml",
+            "checksums": [
+              {
+                "algType": "SHA-256",
+                "algValue": "75b81020b3917cb682b1a7605ade431e062f7a4c01a412f0b87543b6e995ad2a"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

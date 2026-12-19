@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "endpoints": [
+    {
+      "url": "__BASE__/tea",
+      "versions": [
+        "1.0.0"
+      ],
+      "priority": 1
+    },
+    {
+      "url": "__BASE__/mytea",
+      "versions": [
+        "1.0.0"
+      ],
+      "priority": 0.5
+    }
+  ]
+}

@@ -10,9 +10,24 @@ A small, self-hosted web service that reads **your own** CBOM against the PKI Co
 
 ## What it does not do
 
-- It does not scan, fetch URLs or look at anyone else's systems.
+- It does not scan, fetch URLs or look at anyone else's systems. (The TEA reader below is a separate command that runs on your machine, not in the service.)
 - It does not sign, encrypt or verify anything, and gives no migration advice, ranking or priority.
 - It is not endorsed by, or affiliated with, the PKI Consortium.
+
+## Getting your CBOM from your TEA endpoint (prototype)
+
+If you publish your CBOM through the Transparency Exchange API (TEA, a beta specification of Ecma TC54-TG1), `tea/reader.py` can fetch it from your own TEA endpoint and save it for upload. It is a command you run on your own machine, not part of the service: the service still fetches nothing, does not import it, and its image does not contain it.
+
+```sh
+python3 -I tea/reader.py tei://products.example.com/uuid/<release-uuid> --output cbom.json
+python3 -I tea/reader.py https://tea.example.com/v1.0.0/productRelease/<uuid> --list
+```
+
+- It is a prototype, written to [CycloneDX/transparency-exchange-api](https://github.com/CycloneDX/transparency-exchange-api) at commit `a338cc06a630fae7ce68538ddb1f52f30f0d722c` (`main`, 10 November 2026, OpenAPI version 1.0.0), not to the older 0.1.0-beta.1 tag. A TEA server built to another version may not work with it.
+- From a TEI it reads `/.well-known/tea` and `/discovery`; from a release or collection URL it starts there. It reads the release's latest collection, and those of the component releases it pins.
+- TEA has no CBOM type, so it takes the artifact of type `BOM` with a CycloneDX JSON format (`--artifact` chooses when there are several), downloads it, and refuses it unless every checksum the collection gives that it can compute matches (`--allow-no-checksum` takes a format without one, unverified). It keeps the file only if it is CycloneDX 1.6, 1.7 or 2.0 with at least one `cryptographic-asset` component.
+- It prints every URL it fetched, the sizes and the checksums, and writes the file to `--output` (not over an existing file unless `--force`). You then upload that file on the page.
+- HTTPS to public addresses only, at most 3 redirects, 16 MiB at most, Python's standard library only. It does not authenticate yet: a 401 stops it. The network rules are in `SECURITY.md`; what of the specification it implements, where the specification is ambiguous, and the exit codes are at the top of `tea/reader.py`.
 
 ## Status
 
@@ -20,4 +35,4 @@ Beta, by invitation, free of charge.
 
 ## Licence
 
-Apache-2.0. The pkic/cbom tools are MIT, and the CycloneDX 2.0 schema files in the image are Apache-2.0; see `NOTICE`.
+Apache-2.0. The pkic/cbom tools are MIT, and the CycloneDX 2.0 schema files in the image are Apache-2.0; the TEA reader's test fixtures are adapted from the TEA specification's examples (Apache-2.0); see `NOTICE`.

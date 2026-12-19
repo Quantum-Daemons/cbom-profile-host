@@ -1,0 +1,27 @@
+{
+  "hasNext": false,
+  "results": [
+    {
+      "uuid": "123e4567-e89b-12d3-a456-426614174000",
+      "version": "2.24.3",
+      "product": "09e8c73b-ac45-4475-acac-33e6a7314e6d",
+      "createdDate": "2025-04-01T15:43:00Z",
+      "releaseDate": "2025-04-01T15:43:00Z",
+      "identifiers": [
+        {
+          "idType": "TEI",
+          "idValue": "tei://vendor.example.com/uuid/47f51950-b0e2-11f1-adc2-1a52914d44b2"
+        }
+      ],
+      "components": [
+        {
+          "uuid": "3910e0fd-aff4-48d6-b75f-8bf6b84687f0"
+        },
+        {
+          "uuid": "b844c9bd-55d6-478c-af59-954a932b6ad3",
+          "release": "da89e38e-95e7-44ca-aa7d-f3b6b34c7fab"
+        }
+      ]
+    }
+  ]
+}

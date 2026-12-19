@@ -36,3 +36,41 @@ Out of scope, and best reported where they live:
 - a deployment's reverse proxy, TLS and host.
 
 Please do not test against a running instance you were not invited to.
+
+## The TEA reader
+
+`tea/reader.py` is a command that a user runs on their own machine to fetch
+their own CBOM from their own Transparency Exchange API (TEA) endpoint. It is
+not part of the service: the service does not import it and the image does
+not contain it. It is in scope too: for example, a way to make it connect to
+an address its rules refuse, follow a redirect they refuse, fetch plain HTTP
+without `--insecure-local-test`, read past its limits, write anywhere but
+`--output` (or over an existing file without `--force`), or keep a download
+whose checksum does not match.
+
+Its network rules:
+
+- HTTPS only, with the server's certificate and host name verified (Python's
+  default TLS context, TLS 1.2 or later). Plain HTTP only with
+  `--insecure-local-test http://127.0.0.1:<port>`, for the tests, which then
+  allows that one loopback origin and nothing else.
+- Every address a host name resolves to must be public: a name that resolves
+  to any private, loopback, link-local, multicast, reserved, unspecified,
+  shared or otherwise non-global address, or to a cloud metadata address, is
+  refused before any connection. IPv4-mapped and NAT64 addresses are judged
+  by the IPv4 address inside. The connection goes to an address checked this
+  way; the name is not resolved again.
+- At most 3 redirects, each to the same scheme and checked like the first
+  URL. Proxy settings are not read.
+- Limits: 16 MiB for the artifact and 4 MiB for each JSON response (both can
+  only be lowered), a timeout for each connect and read, a deadline for the
+  whole run, and at most 64 requests.
+- What it fetches is parsed as JSON or hashed, never run or evaluated. Text
+  from the server is printed with control characters escaped, and the output
+  file's name never comes from the server.
+- It sends no credentials and no cookies.
+
+It follows the TEA specification at commit
+`a338cc06a630fae7ce68538ddb1f52f30f0d722c` of
+<https://github.com/CycloneDX/transparency-exchange-api>, a beta; a problem
+in the specification itself is best reported there.

@@ -7,6 +7,16 @@ the CycloneDX 2.0 schema files that pkic/cbom pins (tests/schemas/cyclonedx-2.0,
 copied from CycloneDX/specification), Copyright OWASP Foundation, licensed
 under the Apache License, Version 2.0; their LICENSE file is copied with them.
 
+The TEA reader (tea/reader.py) implements the Transparency Exchange API
+specification (https://github.com/CycloneDX/transparency-exchange-api, at
+commit a338cc06a630fae7ce68538ddb1f52f30f0d722c), Copyright OWASP Foundation,
+licensed under the Apache License, Version 2.0. Its test fixtures in
+tests/fixtures/tea/ are adapted from that specification's examples
+(spec/openapi.yaml and discovery/readme.md at the same commit): the base
+URLs, the CycloneDX JSON CBOM artifact and its checksums, and the
+collections' versions and update reasons were changed. Neither is in the
+container image.
+
 pkic/cbom's licence:
 
 MIT License

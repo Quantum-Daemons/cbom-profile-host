@@ -14,3 +14,21 @@ The tests of the answers path (`test_answers.py`, `tests/browser/` and
 pkic/cbom commit, read in place from `submodules/pkic-cbom/tests/fixtures/`
 (`scanner/` and `cdx17/`); pkic/cbom's `tests/check-scanner-converter.py`
 says where each comes from.
+
+## `tea/`
+
+The TEA reader's tests (`test_tea_reader.py`) serve these from a plain-HTTP
+server on 127.0.0.1, with `__BASE__` replaced by its origin. They are adapted
+from the examples of the TEA specification,
+<https://github.com/CycloneDX/transparency-exchange-api> at commit
+`a338cc06a630fae7ce68538ddb1f52f30f0d722c` (Apache-2.0, Copyright OWASP Foundation; see
+`NOTICE`):
+
+| File | Adapted from |
+|---|---|
+| `well-known.json` | `discovery/readme.md`, the `.well-known/tea` example (same endpoints and priorities, local base URLs) |
+| `discovery.json` | `discovery/readme.md`, the `/discovery` example; `productReleaseUuid` from the `product-release` example |
+| `product-release.json` | `spec/openapi.yaml`, the `product-release-with-collection` example; its `latestCollection` holds the two artifacts of the `collection` example |
+| `component-release.json` | `spec/openapi.yaml`, the `component-release` example (Log4j Core 2.24.3) with a `latestCollection` of the `collection` example's Build SBOM and a CycloneDX JSON CBOM artifact, hosted by the server, whose checksums are those of `../tls-lab-x25519.cdx-1.7.json` |
+| `product-releases.json` | `spec/openapi.yaml`, `paginated-product-release-response` with the `product-release` example |
+| `sbom-no-crypto.cdx-1.6.json` | written for the tests: a CycloneDX 1.6 SBOM without a `cryptographic-asset` component |
