@@ -5,11 +5,17 @@
 #
 # Starts the container read-only, with no capability, no-new-privileges, the
 # seccomp profile deploy/seccomp.py writes and a tmpfs /tmp, on a loopback
-# port (plain HTTP, so CBOM_HOST_COOKIE_SECURE=0). tests/image/client.py
-# then runs a CBOM alone and a scan with three answers files through it (one
-# that scanner_to_profile.py takes, two that it refuses). Afterwards it
-# checks that the container's /tmp is empty, prints the container's log and
-# removes the container and the volume. Needs Docker and Python 3.
+# port (plain HTTP, so CBOM_HOST_COOKIE_SECURE=0), and waits until Docker
+# reports it healthy (the health check asks /readyz). tests/image/client.py
+# then runs a CBOM alone, a scan with three answers files through it (one
+# that scanner_to_profile.py takes, two that it refuses) and a CBOM a tool
+# crashes on. Afterwards it checks that the container's /tmp is empty, that
+# `docker stop` ends it promptly with exit 0 (it handles SIGTERM), and that
+# the image holds no TEA reader. Then it starts the payment-notification
+# receiver from the same image, on the same data volume with a secret of its
+# own, and tests/image/webhook_client.py posts synthetic signed events to it.
+# It prints the containers' logs and removes the containers and volumes.
+# Needs Docker and Python 3.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -17,15 +23,19 @@ image=${1:?usage: tests/image/check.sh <image> <seccomp-profile>}
 seccomp=${2:?usage: tests/image/check.sh <image> <seccomp-profile>}
 work=$(mktemp -d)
 volume="cbom-profile-host-check-$$"
+secret_volume="cbom-profile-host-check-secret-$$"
 id=""
+hook=""
 stop() {
-  if [ -n "$id" ]; then
-    docker logs "$id" > "$work/container.log" 2>&1
-    echo "--- container log"
-    cat "$work/container.log"
-    docker rm -f "$id" > /dev/null
-  fi
-  docker volume rm "$volume" > /dev/null 2>&1
+  for c in "$id" "$hook"; do
+    if [ -n "$c" ]; then
+      docker logs "$c" > "$work/container.log" 2>&1
+      echo "--- log of $c"
+      cat "$work/container.log"
+      docker rm -f "$c" > /dev/null
+    fi
+  done
+  docker volume rm "$volume" "$secret_volume" > /dev/null 2>&1
   rm -rf "$work"
 }
 trap stop EXIT
@@ -58,4 +68,60 @@ else
   echo "FAIL the container's /tmp holds $left entries"
   result=1
 fi
+
+start=$(date +%s)
+docker stop -t 30 "$id" > /dev/null
+took=$(( $(date +%s) - start ))
+code=$(docker inspect -f '{{.State.ExitCode}}' "$id")
+if [ "$code" = 0 ] && [ "$took" -lt 5 ]; then
+  echo "PASS docker stop ends it in ${took} s with exit 0 (SIGTERM is handled)"
+else
+  echo "FAIL docker stop took ${took} s, exit $code"
+  result=1
+fi
+
+tea=$(docker run --rm --read-only "$image" python -I -c \
+  'import importlib.util, os; print(os.path.exists("/app/tea") or importlib.util.find_spec("tea") is not None)')
+if [ "$tea" = False ]; then
+  echo "PASS the image holds no TEA reader"
+else
+  echo "FAIL the image holds the TEA reader"
+  result=1
+fi
+
+# The payment-notification receiver: same image, same data volume, its own
+# secret volume, which the evaluation container does not mount.
+python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))' > "$work/fs-secret"
+docker volume create "$secret_volume" > /dev/null || exit 1
+docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$secret_volume:/webhook-secret" "$image" python -I -c 'import os, sys
+fd = os.open("/webhook-secret/fastspring", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, sys.stdin.buffer.read())
+os.close(fd)' < "$work/fs-secret" || exit 1
+docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$volume:/data" "$image" python -I -c 'import json, sys
+json.dump({"format": "cbom-profile-host.fastspring-products",
+           "products": {"cbom-credits-100": {"credits": 100, "months": 6}}},
+          open("/data/fastspring-products.json", "w"))' || exit 1
+hook=$(docker run -d --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e CBOM_HOST_WEBHOOK_BIND=0.0.0.0 \
+  -e CBOM_HOST_FASTSPRING_SECRET_FILE=/webhook-secret/fastspring \
+  -e CBOM_HOST_HEALTH_URL=http://127.0.0.1:8081/readyz \
+  -v "$volume:/data" -v "$secret_volume:/webhook-secret:ro" -p 127.0.0.1::8081 \
+  "$image" python -I -B -m host.webhook) || exit 1
+hook_port=$(docker port "$hook" 8081/tcp | sed -n 's/^127\.0\.0\.1:\([0-9]*\)$/\1/p' | head -n 1)
+status=starting
+for _ in $(seq 60); do
+  status=$(docker inspect -f '{{.State.Health.Status}}' "$hook")
+  [ "$status" = healthy ] && break
+  sleep 1
+done
+echo "webhook receiver health: $status"
+[ "$status" = healthy ] || result=1
+python3 -I "$here/webhook_client.py" "http://127.0.0.1:$hook_port" "$work/fs-secret" || result=1
+shown=$(docker exec "$hook" python -I -m host.accounts show tester)
+case "$shown" in
+  *"100 credits left"*) echo "PASS the order's credits are on the account once" ;;
+  *) echo "FAIL the account shows: $shown"; result=1 ;;
+esac
 exit $result
