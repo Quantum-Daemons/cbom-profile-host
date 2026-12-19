@@ -1,0 +1,74 @@
+{
+  "uuid": "da89e38e-95e7-44ca-aa7d-f3b6b34c7fab",
+  "version": "2.24.3",
+  "component": "b844c9bd-55d6-478c-af59-954a932b6ad3",
+  "componentName": "Apache Log4j Core",
+  "createdDate": "2024-12-10T10:51:00Z",
+  "releaseDate": "2024-12-13T12:52:29Z",
+  "identifiers": [
+    {
+      "idType": "PURL",
+      "idValue": "pkg:maven/org.apache.logging.log4j/log4j-core@2.24.3"
+    }
+  ],
+  "latestCollection": {
+    "uuid": "da89e38e-95e7-44ca-aa7d-f3b6b34c7fab",
+    "version": 11,
+    "createdDate": "2024-12-16T00:00:00Z",
+    "belongsTo": "COMPONENT_RELEASE",
+    "updateReason": {
+      "type": "ARTIFACT_ADDED",
+      "comment": "CBOM published"
+    },
+    "artifacts": [
+      {
+        "uuid": "1cb47b95-8bf8-3bad-a5a4-0d54d86e10ce",
+        "createdDate": "2024-12-13T00:00:00Z",
+        "version": 2,
+        "name": "Build SBOM",
+        "type": "BOM",
+        "formats": [
+          {
+            "mediaType": "application/vnd.cyclonedx+xml",
+            "description": "CycloneDX SBOM (XML)",
+            "url": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-core/2.24.3/log4j-core-2.24.3-cyclonedx.xml",
+            "signatureUrl": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-core/2.24.3/log4j-core-2.24.3-cyclonedx.xml.asc",
+            "checksums": [
+              {
+                "algType": "SHA-256",
+                "algValue": "e04c9d55986d7194822eaa4f8115a77f801844d807ad6e0d454ac31dd41861e5"
+              },
+              {
+                "algType": "SHA-1",
+                "algValue": "5a7d4caef63c5c5ccdf07c39337323529eb5a770"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "uuid": "c42e1160-c068-4fc4-81e2-45603c2c850c",
+        "createdDate": "2024-12-16T00:00:00Z",
+        "version": 1,
+        "name": "Cryptography BOM",
+        "type": "BOM",
+        "formats": [
+          {
+            "mediaType": "application/vnd.cyclonedx+json",
+            "description": "CycloneDX CBOM (JSON)",
+            "checksums": [
+              {
+                "algType": "SHA-256",
+                "algValue": "aa837334394d3573678a19efe89201c20c1c0f7105e79c0a9f5eaa911e322485"
+              },
+              {
+                "algType": "SHA-1",
+                "algValue": "58f9e7425248acc76923abd4196a76b7ab8fd342"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
