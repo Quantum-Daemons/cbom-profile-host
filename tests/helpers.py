@@ -107,9 +107,7 @@ class ServerCase(unittest.TestCase):
         users.save(cfg.users_file, {NAME: users.hash_password(PASSWORD, n=2 ** 12)})
         self.cfg = cfg
         self.app = self.make_app(cfg)
-        self.httpd = server.make_server("127.0.0.1", 0, self.app,
-                                        server_class=server.ThreadingServer,
-                                        handler_class=server.Handler)
+        self.httpd = server.http_server(self.app)
         self.port = self.httpd.server_address[1]
         thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         thread.start()
@@ -121,7 +119,7 @@ class ServerCase(unittest.TestCase):
         kwargs = {"clock": clock} if clock else {}
         return server.App(cfg, toolset, self.sandbox_factory(), **kwargs)
 
-    def request(self, method, path, body=None, cookie=None, headers=None, raw=None):
+    def request(self, method, path, body=None, cookie=None, headers=None, raw=None, token=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=120)
         h = dict(headers or {})
         data = raw
@@ -130,6 +128,8 @@ class ServerCase(unittest.TestCase):
             h.setdefault("Content-Type", "application/json")
         if cookie:
             h["Cookie"] = cookie
+        if token:
+            h["Authorization"] = "Bearer " + token
         conn.request(method, path, body=data, headers=h)
         resp = conn.getresponse()
         payload = resp.read()
@@ -145,3 +145,14 @@ class ServerCase(unittest.TestCase):
                                           {"name": name, "password": password})
         self.assertEqual(status, 200)
         return headers["Set-Cookie"].split(";", 1)[0]
+
+
+def verdict_steps(*tools_and_exits):
+    """Steps as run_pipeline returns them, for a fake pipeline: each tool
+    started and ended with the given exit status."""
+    out = []
+    for tool, code in tools_and_exits or (("validate_cbom.py", 0), ("evaluate_policy.py", 0)):
+        out.append({"tool": tool, "args": ["cbom.json"], "exit": code, "stdout": "", "stderr": "",
+                    "timedOut": False, "truncated": False, "_started": True,
+                    "_exception": None, "_noSpace": False})
+    return out

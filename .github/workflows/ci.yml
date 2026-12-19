@@ -52,24 +52,16 @@ jobs:
           docker build
           --build-arg PKIC_CBOM_COMMIT="$(git rev-parse HEAD:submodules/pkic-cbom)"
           -t cbom-profile-host:ci .
-      - name: Health check
-        run: |
-          id=$(docker run -d --read-only --tmpfs /tmp --cap-drop ALL \
-            --security-opt no-new-privileges cbom-profile-host:ci)
-          status=starting
-          for _ in $(seq 30); do
-            status=$(docker inspect -f '{{.State.Health.Status}}' "$id")
-            [ "$status" = healthy ] && break
-            sleep 2
-          done
-          docker logs "$id"
-          docker rm -f "$id"
-          echo "health: $status"
-          [ "$status" = healthy ]
+      - name: Without the seccomp profile it is alive but not ready
+        # Docker's default seccomp refuses unshare(2), so the sandbox cannot
+        # start: /healthz 200, /readyz 503, and Docker reports it unhealthy.
+        run: sh tests/image/unconfined.sh cbom-profile-host:ci
       - name: Runs through the image, as docs/deploy.md runs it
         # With the seccomp profile deploy/seccomp.py writes, so that the tools
-        # run confined in the container: a CBOM alone, and a scan with answers
-        # that scanner_to_profile.py takes and that it refuses.
+        # run confined in the container and it is healthy (ready): a CBOM
+        # alone, a scan with answers that scanner_to_profile.py takes and that
+        # it refuses, and a CBOM a tool crashes on; then a timed docker stop,
+        # and the webhook receiver from the same image with synthetic events.
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           curl -fsSL -o "$RUNNER_TEMP/default.json" \

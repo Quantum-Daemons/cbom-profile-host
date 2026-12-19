@@ -16,6 +16,7 @@ RUN echo "$PKIC_CBOM_COMMIT" | grep -Eqx '[0-9a-f]{40}' \
 RUN useradd --system --uid 10001 --user-group --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin cbom \
     && mkdir /data && chown 10001:10001 /data && chmod 700 /data \
+    && mkdir /webhook-secret && chown 10001:10001 /webhook-secret && chmod 700 /webhook-secret \
     && echo /app > "$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/cbom-profile-host.pth"
 
 COPY LICENSE NOTICE README.md /app/
@@ -40,7 +41,15 @@ WORKDIR /app
 EXPOSE 8080
 VOLUME ["/data"]
 
+# Readiness, not liveness: "healthy" means a run started now would run in the
+# sandbox, with room for it (docs/deploy.md, "Health"). /healthz only says the
+# process answers. The webhook receiver, run from this image, sets
+# CBOM_HOST_HEALTH_URL to its own /readyz.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-I", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4).status == 200 else 1)"]
+    CMD ["python", "-I", "-c", "import os, sys, urllib.request; sys.exit(0 if urllib.request.urlopen(os.environ.get('CBOM_HOST_HEALTH_URL') or 'http://127.0.0.1:8080/readyz', timeout=4).status == 200 else 1)"]
 
+# On SIGTERM (docker stop) the service stops taking requests, lets running
+# runs end for CBOM_HOST_SHUTDOWN_GRACE_SECONDS (8 s, within docker stop's
+# 10 s), stops the rest and exits.
+STOPSIGNAL SIGTERM
 CMD ["python", "-I", "-B", "-m", "host"]

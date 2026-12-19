@@ -2,11 +2,12 @@
 
     python3 -I tests/image/client.py <base-url> <password-file> <repo>
 
-Logs in as "tester", checks that the sandbox is confined and can read the
-schema, runs a CBOM alone, a scan with answers the converter takes, and the
-same scan with two answers files it refuses (one only the schema's vocabulary
-refuses), checks the history, deletes it, and prints one line per check.
-Exit 0 when every check passes. Standard library only.
+Checks that /readyz answers 200, logs in as "tester", checks that the
+sandbox is confined and can read the schema, runs a CBOM alone, a scan with
+answers the converter takes, and the same scan with two answers files it
+refuses (one only the schema's vocabulary refuses), checks the history and
+the result types, deletes it, and prints one line per check. Exit 0 when
+every check passes. Standard library only.
 """
 
 import base64
@@ -46,6 +47,8 @@ def main(base, password_file, repo):
             return base64.b64encode(fh.read()).decode("ascii")
 
     scanner = ("submodules", "pkic-cbom", "tests", "fixtures", "scanner")
+    status, r = call("GET", "/readyz")
+    check("ready", status == 200 and r.get("ready") is True, r)
     status, _ = call("POST", "/auth/login", {"name": "tester", "password": password})
     check("login", status == 200, status)
 
@@ -60,7 +63,8 @@ def main(base, password_file, repo):
     status, r = call("POST", "/api/evaluate",
                      {"cbom": b64("tests", "fixtures", "tls-lab-x25519.cdx-1.7.json"),
                       "answers": None})
-    check("a CBOM alone", status == 200 and [x["tool"] for x in r["steps"]] ==
+    check("a CBOM alone", status == 200 and r.get("result") == "evaluated"
+          and [x["tool"] for x in r["steps"]] ==
           ["cdx17_to_20.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"],
           status)
 
@@ -88,14 +92,26 @@ def main(base, password_file, repo):
                       "answers": b64(*scanner, "answers-network-scan.json")})
     check("answers the converter refuses: 422 with its message",
           status == 422 and r.get("error", "").startswith("INPUT: ")
+          and r.get("result") == "input_refused"
           and r.get("tool") == "scanner_to_profile.py" and "steps" not in r, r.get("error"))
+
+    status, r = call("POST", "/api/evaluate",
+                     {"cbom": base64.b64encode(json.dumps(
+                         {"specFormat": "CycloneDX", "specVersion": "2.0",
+                          "inventories": 5}).encode()).decode(), "answers": None})
+    check("a tool that crashes: 502 tool_error, not 200",
+          status == 502 and r.get("result") == "tool_error", "%s %s" % (status, r.get("error")))
 
     status, h = call("GET", "/api/history")
     entries = h.get("entries", [])
-    check("the history has four entries, three with the answers' SHA-256",
-          len(entries) == 4 and sum("answersSha256" in e for e in entries) == 3, len(entries))
+    check("the history has five entries, three with the answers' SHA-256",
+          len(entries) == 5 and sum("answersSha256" in e for e in entries) == 3, len(entries))
+    check("each entry has its result type",
+          [e.get("result") for e in entries] == ["evaluated", "evaluated", "input_refused",
+                                                 "input_refused", "tool_error"],
+          [e.get("result") for e in entries])
     status, d = call("DELETE", "/api/history")
-    check("the history is deleted", status == 200 and d.get("deleted") == 4, d)
+    check("the history is deleted", status == 200 and d.get("deleted") == 5, d)
     return 0 if all(results) else 1
 
 

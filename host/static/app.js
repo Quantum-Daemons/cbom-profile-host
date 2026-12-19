@@ -11,6 +11,15 @@ function el(tag, text, cls) {
 
 function byId(id) { return document.getElementById(id); }
 
+// The result types of a run (host/tools.py, RESULTS).
+const RESULT_TEXT = {
+  evaluated: "evaluated",
+  input_refused: "the input was refused by a converter (not counted)",
+  tool_error: "a tool failed (not counted)",
+  limit: "a limit stopped a tool (not counted)",
+  infrastructure: "the service could not run or keep it (not counted)",
+};
+
 function list(items) {
   const ul = el("ul");
   for (const item of items) ul.append(el("li", item));
@@ -127,12 +136,20 @@ function renderStatus(s) {
     "the other tools then read.");
   byId("cbom-hint").textContent = "CycloneDX 1.6, 1.7 or 2.0, as JSON, at most " +
     s.limits.cbomBytes + " bytes.";
+  if (s.billing && s.billing.enabled) {
+    const b = s.billing;
+    kv(dl, "Evaluations left", b.available + " (" + b.allowanceLeft + " of this month's " +
+      b.monthlyAllowance + ", " + b.creditsLeft + " in credits)");
+  }
   byId("run-button").disabled = s.sandbox.mode === "unavailable";
   byId("who").textContent = s.name;
   byId("retention").textContent =
     "Kept for each run: the SHA-256 of the CBOM and of the answers file (when sent), the " +
-    "date, the tool commit, and each tool's exit status and counts. Entries older than " +
-    s.retentionDays + " days are removed.";
+    "date, the tool commit, the result, and each tool's exit status and counts. Entries " +
+    "older than " + s.retentionDays + " days are removed." +
+    (s.billing && s.billing.enabled ? " Deleting the history does not delete the billing " +
+      "ledger's line for each run (the account, the result and the time; no file and no " +
+      "finding)." : "");
 }
 
 // ------------------------------------------------------------------ report
@@ -153,6 +170,8 @@ function renderSteps(r) {
   if (r.answersSha256) kv(head, "SHA-256 of the answers file", r.answersSha256);
   kv(head, "Date (UTC)", r.date);
   kv(head, "Tool commit", r.toolCommit);
+  if (r.result) kv(head, "Result", RESULT_TEXT[r.result] || r.result);
+  if (r.requestId) kv(head, "Request id", r.requestId);
   const out = byId("report-steps");
   out.replaceChildren();
   r.steps.forEach((s, i) => {
@@ -163,6 +182,12 @@ function renderSteps(r) {
     kv(dl, "Exit status", s.timedOut ? "stopped after the step timeout" : s.exit);
     if (s.truncated) kv(dl, "Output", "cut at the size limit");
     a.append(dl);
+    if (s.outputWithheld) {
+      a.append(el("p", "Its output is not returned: this run is not counted as an " +
+                       "evaluation.", "none"));
+      out.append(a);
+      return;
+    }
     outputBlock(a, "Output", s.stdout, "Output of " + s.tool);
     outputBlock(a, "Errors (stderr)", s.stderr, "Errors of " + s.tool);
     const actions = el("div", null, "actions");
@@ -222,11 +247,13 @@ async function loadHistory() {
     }
     const td = el("td");
     td.setAttribute("data-label", "Exit status and counts, by tool");
-    td.append(list(e.steps.map((s) => {
+    const lines = e.steps.map((s) => {
       const counts = countsText(s);
-      return s.tool + ": exit " + (s.exit === undefined ? "none" : s.exit) +
-        (counts ? "; " + counts : "");
-    })));
+      return s.tool + ": " + (s.timedOut ? "stopped after the step timeout"
+        : "exit " + (s.exit === undefined ? "none" : s.exit)) + (counts ? "; " + counts : "");
+    });
+    if (e.result) lines.unshift("Result: " + (RESULT_TEXT[e.result] || e.result));
+    td.append(list(lines));
     tr.append(td);
     body.append(tr);
   }
@@ -283,9 +310,22 @@ document.addEventListener("DOMContentLoaded", () => {
       const cbom = await readBase64(f.cbom.files[0]);
       const answers = f.answers.files.length ? await readBase64(f.answers.files[0]) : null;
       const r = await api("POST", "/api/evaluate", { cbom, answers });
-      if (r.status === 200) {
+      if (r.status === 200 && r.data && r.data.replayed) {
+        status.textContent = "";
+        byId("report").hidden = true;
+        msg.textContent = "This repeats request " + r.data.requestId + "; nothing was run.";
+      } else if (r.status === 200) {
         renderSteps(r.data);
         status.textContent = "Done: " + r.data.steps.length + " tool runs. The report is below.";
+        await loadHistory();
+        byId("report-h").focus();
+      } else if (r.data && Array.isArray(r.data.steps)) {
+        // A tool failed, a limit stopped it, or the service could not run a
+        // step: what happened, and the steps as they ran. Not counted.
+        renderSteps(r.data);
+        status.textContent = "";
+        msg.textContent = r.data.error + (r.data.retryAfter
+          ? " (try again in " + r.data.retryAfter + " s)" : "");
         await loadHistory();
         byId("report-h").focus();
       } else if (r.status === 401) {
@@ -301,7 +341,8 @@ document.addEventListener("DOMContentLoaded", () => {
         await loadHistory();
       } else {
         status.textContent = "";
-        msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status);
+        msg.textContent = ((r.data && r.data.error) || ("HTTP " + r.status)) +
+          (r.data && r.data.retryAfter ? " (try again in " + r.data.retryAfter + " s)" : "");
       }
     } catch (e) {
       status.textContent = "";

@@ -17,8 +17,9 @@ Only `main`. There are no releases yet.
 
 ## Scope
 
-In scope: this repository's code and configuration: the service in `host/`,
-the `Dockerfile`, `deploy/` and the CI workflow. For example: a way to log in
+In scope: this repository's code and configuration: the service in `host/`
+(with the payment-notification receiver, `host/webhook.py`), the
+`Dockerfile`, `deploy/` and the CI workflow. For example: a way to log in
 without a valid password, to read another user's history, to make the service
 keep any part of an uploaded file, to make it or the tools it runs open a
 network connection, or to escape the child process's limits: its network
@@ -28,12 +29,23 @@ write only in their own temporary directory, so reaching the users file, the
 history, another run's files or the server's process from a tool is in
 scope), or its resource limits.
 
+The billing pieces are in scope too (`docs/billing.md`): for example a way
+to have a run evaluated without it being counted, to use another account's
+credits, allowance or API token, to make the ledger or the Idempotency-Key
+store hold any part of an upload, its SHA-256 or a finding (beyond what
+`docs/billing.md` lists), to make `DELETE /api/history` remove a ledger line,
+or to make the payment-notification receiver (`host/webhook.py`) apply a
+notification whose signature does not match, apply one twice, or open an
+outbound connection. The receiver's secret is read from a file of its own,
+which the evaluation container does not mount.
+
 Out of scope, and best reported where they live:
 
 - the pkic/cbom tools (<https://github.com/pkic/cbom>), which this service
   runs unchanged, and the CycloneDX schema files they read;
 - the base image and Python itself;
-- a deployment's reverse proxy, TLS and host.
+- a deployment's reverse proxy, TLS and host;
+- FastSpring itself (the receiver only checks what FastSpring signs).
 
 Please do not test against a running instance you were not invited to.
 
