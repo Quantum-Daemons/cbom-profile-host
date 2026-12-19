@@ -50,33 +50,64 @@ drops; it can take a 1.x document without a subject, which
 output points to the uploaded document by BOM-Link and SHA-256 (when the
 upload has a serial number and version).
 
-The run stops after `cdx17_to_20.py` if it does not exit 0, and after
+The run stops after `cdx17_to_20.py` if it does not exit 0, after
 `scanner_to_profile.py` if it exits neither 0 nor 1 (its status is otherwise
-the validator's: conforms, does not conform).
+the validator's: conforms, does not conform), and after any step that does
+not end with one of its tool's documented statuses: such a run is not an
+evaluation, and the later steps would only use the time (so a run can use at
+most one step timeout past its last good step).
 
-Responses:
+Each tool is started through a few lines of Python (`RUN_TOOL` in
+`host/tools.py`) that run it as `python <tool>` would and tell the server, on
+a pipe of their own, that the tool started and, when it ends with an uncaught
+Python exception, that exception's type; the traceback is printed as Python
+prints it. The tool's code, and so its input, does not write on that pipe:
+text a tool prints (which can quote the CBOM) never turns a verdict into a
+failure.
 
-- **200**: `sha256` (of the CBOM), `answersSha256` (with answers), `date`,
-  `toolCommit`, `steps` (for each: `tool`, `args`, `exit`, `stdout`, `stderr`,
-  `timedOut`, `truncated`, and `outputFile` with the document a converter
-  wrote) and `history`, the entry kept. The tools' output is as they printed
-  it; nothing is added or reworded.
-- **422 from the converter**: when `scanner_to_profile.py` exits 2 and its
-  stderr starts `INPUT: `, the body is `error` (that stderr, unchanged),
-  `tool`, `exit`, the two SHA-256, `date`, `toolCommit` and `history`. No
-  other tool runs.
-- **400, 413, 422 before any tool runs**: a file over its limit (413); a file that
-  is not base64 (400) or not one JSON object in UTF-8, a CBOM that is not
-  CycloneDX 1.6, 1.7 or 2.0 (422). The answers file is parsed strictly: a key
-  that appears twice in one object, and `NaN`, `Infinity` and `-Infinity`,
-  are refused too (422). A CBOM is left to the tools on those points.
-- **503**: the sandbox is not available, or `CBOM_HOST_MAX_PARALLEL_RUNS`
-  runs have been going for the 30 s the request waits.
+Every answer to `POST /api/evaluate` has a `result` and, once a run has been
+admitted, a `requestId` (also in `X-Request-Id`):
 
-The history entry has the same fields for a 200 and a converter's 422: the
-SHA-256 of the CBOM and of the answers file, the date, the tool commit, and
-each tool's exit status, with the counts read from the validator's `--json`
-report and the policy evaluator's summary.
+| Status | `result` | When |
+|---|---|---|
+| 200 | `evaluated` | every step ended with one of its tool's documented statuses: the validator's 0 conforms, 1 does not conform, 4 refused; the evaluator's 0; the converters' 0 (and the scanner's 1 and 4, the validator's) |
+| 422 | `input_refused` | `scanner_to_profile.py` exited 2 with stderr starting `INPUT: `, or `cdx17_to_20.py` exited 1 (a 1.x document without `metadata.component`): `error` is that stderr, unchanged, and no other tool ran |
+| 502 | `tool_error` | a tool ended with an uncaught exception (other than `MemoryError`), an exit status it does not document (such as the validator's 3, a profile error), or a signal other than the limits' |
+| 413 | `limit` | the step timeout (`limit`: `step-timeout`), or the CPU time (`cpu`), memory (`memory`: `MemoryError` under the 2 GiB address space limit), file size (`file-size`) limit, or a SIGKILL from outside, most likely for memory (`killed`) |
+| 503 | `infrastructure` | the sandbox could not start the tool, a tool ran out of space in its run directory, the service was stopping, or the run's record could not be written (with `Retry-After`) |
+
+- **200** also has `sha256` (of the CBOM), `answersSha256` (with answers),
+  `date`, `toolCommit`, `steps` (for each: `tool`, `args`, `exit`, `stdout`,
+  `stderr`, `timedOut`, `truncated`, and `outputFile` with the document a
+  converter wrote) and `history`, the entry kept. The tools' output is as
+  they printed it; nothing is added or reworded.
+- **422, 502, 413, 503 after a run** have the same head, `history`, `error`
+  (what happened), `tool` and `exit` (of the step that decided), `limit` for
+  413, and `steps` for 502, 413 and 503. With billing on, the steps other
+  than the one that decided show only their exit status (`outputWithheld`),
+  since the run is not counted.
+- **Before any tool runs**, `result` is `rejected`, `busy` or
+  `infrastructure`: a file over its limit (413); a file that is not base64
+  (400) or not one JSON object in UTF-8, a CBOM that is not CycloneDX 1.6,
+  1.7 or 2.0 (422). The answers file is parsed strictly: a key that appears
+  twice in one object, and `NaN`, `Infinity` and `-Infinity`, are refused too
+  (422). A CBOM is left to the tools on those points. With billing on, 402
+  when the account has no evaluation left. 409 while a request with the same
+  `Idempotency-Key` runs, 422 for that key with another upload, 400 for a key
+  that is not one. 429 when the account already has
+  `CBOM_HOST_MAX_RUNS_PER_ACCOUNT` runs going or waiting; 503 when every run
+  slot is taken and `CBOM_HOST_MAX_QUEUED_RUNS` wait, or no slot was free
+  for `CBOM_HOST_QUEUE_WAIT_SECONDS`, or the sandbox is not available, or a
+  readiness check fails (both with `Retry-After`). Nothing is kept of these.
+
+The history entry has the same fields for every run that reached the tools:
+the SHA-256 of the CBOM and of the answers file, the date, the tool commit,
+the result type, the request id, and each tool's exit status (and
+`timedOut` when the step timeout stopped it), with the counts read from the
+validator's `--json` report and the policy evaluator's summary.
+
+`Idempotency-Key`, the billing ledger, plans, credits and API tokens are in
+[`billing.md`](billing.md).
 
 The image has no `jsonschema` (the service uses Python's standard library
 only), so `scanner_to_profile.py` does not validate the documents against
@@ -152,7 +183,11 @@ docker run -d --name cbom-profile-host --restart unless-stopped \
 - `-p 127.0.0.1:8080:8080`: reachable only by the reverse proxy on the same
   host. If the proxy runs in a container, attach both to one network instead
   and publish no port.
-- The container runs as uid 10001 and has a health check (`GET /healthz`).
+- The container runs as uid 10001 and has a health check that asks
+  `GET /readyz` (see "Health" below).
+- `docker stop` sends SIGTERM, and the service ends within its 10 s (see
+  "Stopping"). To let long runs finish, raise `CBOM_HOST_SHUTDOWN_GRACE_SECONDS`
+  and `--stop-timeout` together.
 
 The reverse proxy should pass the `Host` header through, and should not log
 request bodies. For example, with Caddy:
@@ -163,6 +198,113 @@ cbom.example.org {
 }
 ```
 
+## Health
+
+- `GET /healthz` answers `ok` while the process answers HTTP. It says nothing
+  about the sandbox, the disk or anything else: use it only to decide whether
+  the process must be restarted.
+- `GET /readyz` answers 200 `{"ready": true, "checks": {...}}` only when a run
+  started now would run as promised, else 503 with the failing checks and a
+  short reason each (the details go to the log when a check changes):
+  - `sandbox`: the start-up check found both layers, and repeating it (a child
+    started through both, as a run starts one) still holds. It is repeated
+    at most once every `CBOM_HOST_READY_RECHECK_SECONDS` (60), whoever asks;
+    while the last repeat failed, runs are refused. With
+    `CBOM_HOST_ALLOW_NO_SANDBOX=1` runs go on, unconfined, but the service is
+    not ready.
+  - `data`: at least `CBOM_HOST_MIN_FREE_DATA_BYTES` free on the data volume.
+  - `tmp`: the temporary area holds `CBOM_HOST_TMP_BYTES_PER_RUN` (by default
+    twice the CBOM limit, plus the answers limit, plus 1 MiB: about 11 MiB)
+    for each of the `CBOM_HOST_MAX_PARALLEL_RUNS` slots, and has that much free
+    for the slots not in use. With 2 slots, `--tmpfs /tmp:...,size=64m` is
+    enough; raise the size with the slots.
+  - `files`: the users file (and, with billing on, the accounts file) can be
+    read.
+  - `stopping`: the service is not shutting down.
+
+  A run is refused (503, `infrastructure`) for the same reasons, checked
+  before it starts.
+
+The image's health check asks `/readyz`, so Docker reports the container
+`unhealthy` when the sandbox cannot run or space runs low: that is what an
+outside monitor should watch (Docker's health, or `/readyz` through the
+proxy, which needs no login). Docker does not restart an unhealthy
+container; `--restart unless-stopped` restarts it only when the process
+exits. `tests/image/unconfined.sh` runs the image without the seccomp
+profile and checks that it is alive (`/healthz` 200) but not ready (`/readyz`
+503, Docker `unhealthy`).
+
+## Limits on what runs at once
+
+- A request is admitted, or refused at once: 429 when its account already has
+  `CBOM_HOST_MAX_RUNS_PER_ACCOUNT` (1) runs going or waiting, 503 when every
+  one of the `CBOM_HOST_MAX_PARALLEL_RUNS` (2) slots is taken and
+  `CBOM_HOST_MAX_QUEUED_RUNS` (2 per slot) wait. An admitted request waits at
+  most `CBOM_HOST_QUEUE_WAIT_SECONDS` (30) for a slot, then gets 503.
+- The upload is read only once the request holds a slot: a request that
+  waits holds no upload in memory, and its size is checked from its
+  `Content-Length` first. Nothing of a request is read before its session or
+  API token is checked, except a login's body (at most 4096 bytes).
+- At most `CBOM_HOST_MAX_PARALLEL_LOGINS` (2) passwords are checked at once
+  (each scrypt check takes about 32 MiB); a login that cannot start within
+  `CBOM_HOST_LOGIN_WAIT_SECONDS` (5) gets 503. Five failed logins lock a name
+  for 15 minutes, as before.
+- At most `CBOM_HOST_MAX_CONNECTIONS` (64) connections are handled at once; one
+  more is answered 503 and closed before anything of it is read.
+- Each 429 and 503 has `Retry-After: CBOM_HOST_RETRY_AFTER_SECONDS` (10).
+
+## Stopping
+
+On SIGTERM (`docker stop`) or SIGINT, the service stops taking connections,
+refuses the requests that wait for a slot (503, "restarting"), and lets the
+runs in progress end for `CBOM_HOST_SHUTDOWN_GRACE_SECONDS` (8). A run that
+ends in that time is answered and counted as usual. A run still going then
+has its tool stopped: it is answered 503 `infrastructure` with `Retry-After`,
+kept in the history as such and not counted; its upload is deleted as
+always, and the client may send it again (with the same `Idempotency-Key`).
+The service then sends the answers made, and exits 0. Sessions are kept in
+memory, so they end with the process; API tokens are in the accounts file
+and work again at once.
+
+## Billing and the payment-notification receiver
+
+Off unless `CBOM_HOST_BILLING=1`; [`billing.md`](billing.md) says what it
+keeps and how it counts. The FastSpring receiver is a second container from
+the same image, on the same data volume, with the webhook's secret on a
+volume of its own that the evaluation container does not mount:
+
+```sh
+docker volume create cbom-profile-host-webhook-secret
+docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v cbom-profile-host-webhook-secret:/webhook-secret cbom-profile-host \
+  python -I -c 'import os, sys
+fd = os.open("/webhook-secret/fastspring", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, sys.stdin.buffer.read()); os.close(fd)' < fastspring-hmac-secret.txt
+docker run -d --name cbom-profile-host-webhook --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e CBOM_HOST_WEBHOOK_BIND=0.0.0.0 \
+  -e CBOM_HOST_FASTSPRING_SECRET_FILE=/webhook-secret/fastspring \
+  -e CBOM_HOST_HEALTH_URL=http://127.0.0.1:8081/readyz \
+  -v cbom-profile-host-data:/data \
+  -v cbom-profile-host-webhook-secret:/webhook-secret:ro \
+  -p 127.0.0.1:8081:8081 \
+  cbom-profile-host python -I -B -m host.webhook
+```
+
+It needs no seccomp change and no tmpfs: it runs no tool. Route only
+`POST /fastspring` to it from the proxy, for example with Caddy:
+
+```
+cbom.example.org {
+	handle /fastspring {
+		reverse_proxy 127.0.0.1:8081
+	}
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+The evaluation service answers 404 for `/fastspring`.
+
 ## Checking an image
 
 ```sh
@@ -170,15 +312,21 @@ tests/image/check.sh cbom-profile-host seccomp-cbom-profile-host.json
 ```
 
 runs the image as above with a throwaway user and volume, on a loopback
-port (plain HTTP, so with `CBOM_HOST_COOKIE_SECURE=0`): a CBOM alone, a
-scan with answers `scanner_to_profile.py` takes, and two it refuses, all from
-the repository's and pkic/cbom's test fixtures. It then checks that nothing
-is left in the container's `/tmp`, and removes the container and the volume.
-The CI runs it on every change.
+port (plain HTTP, so with `CBOM_HOST_COOKIE_SECURE=0`), once Docker reports
+it healthy: a CBOM alone, a scan with answers `scanner_to_profile.py` takes,
+two it refuses, and a CBOM a tool crashes on (502), all from the repository's
+and pkic/cbom's test fixtures. It then checks that nothing is left in the
+container's `/tmp`, that `docker stop` ends it in under 5 s with exit 0, and
+that the image holds no TEA reader; starts the payment-notification receiver
+from the same image as above and posts synthetic signed events to it; and
+removes the containers and the volumes. `tests/image/unconfined.sh
+cbom-profile-host` checks the image without the seccomp profile (alive, not
+ready). The CI runs both on every change.
 
 ## Settings
 
-All are environment variables; the image sets the first five.
+All are environment variables; the image sets the first five. A value out of
+its range stops the service at start-up with the variable's name.
 
 | Variable | Default | |
 |---|---|---|
@@ -196,7 +344,28 @@ All are environment variables; the image sets the first five.
 | `CBOM_HOST_STEP_TIMEOUT_SECONDS` | `60` | per tool |
 | `CBOM_HOST_MAX_PARALLEL_RUNS` | `2` | |
 | `CBOM_HOST_TMP_DIR` | the system's | where each run's directory is made |
-| `CBOM_HOST_ALLOW_NO_SANDBOX` | `0` | `1` runs the tools without the sandbox (no network namespace, no Landlock) when either layer is missing; local development only, and the page says so |
+| `CBOM_HOST_ALLOW_NO_SANDBOX` | `0` | `1` runs the tools without the sandbox (no network namespace, no Landlock) when either layer is missing; local development only, and the page says so; the service is then not ready (`/readyz`) |
+| `CBOM_HOST_MIN_FREE_DATA_BYTES` | `33554432` | `/readyz` and runs need this much free on the data volume |
+| `CBOM_HOST_TMP_BYTES_PER_RUN` | twice the CBOM limit, plus the answers limit, plus 1 MiB | what one run may need in the temporary area (see "Health") |
+| `CBOM_HOST_READY_RECHECK_SECONDS` | `60` | the sandbox check is repeated at most this often |
+| `CBOM_HOST_MAX_RUNS_PER_ACCOUNT` | `1` | runs going or waiting for one account |
+| `CBOM_HOST_MAX_QUEUED_RUNS` | twice `CBOM_HOST_MAX_PARALLEL_RUNS` | requests that may wait for a slot |
+| `CBOM_HOST_QUEUE_WAIT_SECONDS` | `30` | at most; a request waits no longer for a slot |
+| `CBOM_HOST_RETRY_AFTER_SECONDS` | `10` | the `Retry-After` of a 429 or 503 |
+| `CBOM_HOST_MAX_PARALLEL_LOGINS` | `2` | passwords checked at once |
+| `CBOM_HOST_LOGIN_WAIT_SECONDS` | `5` | how long a login waits for its turn |
+| `CBOM_HOST_MAX_CONNECTIONS` | `64` | connections handled at once |
+| `CBOM_HOST_SHUTDOWN_GRACE_SECONDS` | `8` | how long running runs may go on after SIGTERM |
+| `CBOM_HOST_BILLING` | `0` | `1`: plans, credits and the billing ledger ([`billing.md`](billing.md)) |
+| `CBOM_HOST_LEDGER_RETENTION_DAYS` | `2557` | at least 366; a month's ledger file is removed once the whole month is older |
+| `CBOM_HOST_BILLING_UTC_OFFSET` | `+00:00` | the month of the monthly allowance is counted at this offset (`+09:00` for Japan) |
+| `CBOM_HOST_IDEMPOTENCY_HOURS` | `24` | 1 to 168: how long an `Idempotency-Key` is remembered |
+| `CBOM_HOST_HEALTH_URL` | `http://127.0.0.1:8080/readyz` | what the image's health check asks; the receiver's container sets its own |
+| `CBOM_HOST_WEBHOOK_BIND`, `CBOM_HOST_WEBHOOK_PORT` | `127.0.0.1`, `8081` | the payment-notification receiver |
+| `CBOM_HOST_FASTSPRING_SECRET_FILE` | none (required by the receiver) | the webhook's HMAC secret, in a file of mode 600 or stricter |
+| `CBOM_HOST_FASTSPRING_PRODUCTS_FILE` | `$CBOM_HOST_DATA_DIR/fastspring-products.json` | what each product gives ([`billing.md`](billing.md)) |
+| `CBOM_HOST_FASTSPRING_MODE` | `live` | the receiver applies only `live` or only `test` events |
+| `CBOM_HOST_FASTSPRING_ACCOUNT_TAG` | `cbomAccount` | the checkout tag that names the buyer's account |
 
 ## Without Docker
 
