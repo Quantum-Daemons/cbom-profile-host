@@ -16,6 +16,7 @@ RUN echo "$PKIC_CBOM_COMMIT" | grep -Eqx '[0-9a-f]{40}' \
 RUN useradd --system --uid 10001 --user-group --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin cbom \
     && mkdir /data && chown 10001:10001 /data && chmod 700 /data \
+    && mkdir /webhook-secret && chown 10001:10001 /webhook-secret && chmod 700 /webhook-secret \
     && echo /app > "$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/cbom-profile-host.pth"
 
 COPY LICENSE NOTICE README.md /app/
