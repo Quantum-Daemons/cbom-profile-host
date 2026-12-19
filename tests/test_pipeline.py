@@ -148,15 +148,27 @@ class PipelineTests(ServerCase):
         self.assertEqual(status, 500)
         self.assertEqual(os.listdir(self.tmp_dir), [])
 
-    def test_a_failed_conversion_stops_the_run(self):
+    def test_a_failed_conversion_stops_the_run_and_is_a_tool_error(self):
+        # The converter crashes on this input (an uncaught TypeError): that is
+        # not an evaluation, and is not answered 200.
         bad = b'{"bomFormat": "CycloneDX", "specVersion": "1.7", "components": "not a list"}'
-        data = self.run_cbom(bad)
+        status, _, data = self.request("POST", "/api/evaluate",
+                                       {"cbom": b64(bad), "answers": None}, cookie=self.cookie)
+        self.assertEqual(status, 502, data)
+        self.assertEqual((data["result"], data["tool"], data["exit"]),
+                         ("tool_error", "cdx17_to_20.py", 1))
+        self.assertIn("uncaught TypeError", data["error"])
         self.assertEqual([s["tool"] for s in data["steps"]], ["cdx17_to_20.py"])
         step = data["steps"][0]
         self.assertNotEqual(step["exit"], 0)
-        self.assertIn("Traceback", step["stderr"])
+        self.assertTrue(step["stderr"].startswith("Traceback (most recent call last):\n  File \""
+                                                  + os.path.join(M, "cdx17_to_20.py")),
+                        step["stderr"][:200])
+        self.assertTrue(step["stderr"].rstrip().endswith(
+            'TypeError: can only concatenate str (not "list") to str'), step["stderr"][-200:])
         self.assertNotIn("outputFile", step)
         self.assertEqual(data["history"]["steps"], [{"tool": "cdx17_to_20.py", "exit": step["exit"]}])
+        self.assertEqual(data["history"]["result"], "tool_error")
         self.assertEqual(os.listdir(self.tmp_dir), [])
 
     def test_the_logs_hold_no_upload_and_no_password(self):
@@ -187,9 +199,12 @@ class PipelineTests(ServerCase):
         entries = json.loads(text)["entries"]
         self.assertEqual(len(entries), 2)
         for e in entries:
-            self.assertEqual(set(e), {"sha256", "date", "toolCommit", "steps"})
+            self.assertEqual(set(e), {"sha256", "date", "toolCommit", "result", "requestId",
+                                      "steps"})
+            self.assertEqual(e["result"], "evaluated")
             for s in e["steps"]:
-                self.assertLessEqual(set(s), {"tool", "exit", "failedRows", "summary"})
+                self.assertLessEqual(set(s), {"tool", "exit", "timedOut", "failedRows",
+                                              "summary"})
         self.assertEqual(entries[1]["sha256"], hashlib.sha256(helpers.read_bytes(CBOM_20)).hexdigest())
 
     def test_the_user_can_delete_the_history(self):

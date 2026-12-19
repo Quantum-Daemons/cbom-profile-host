@@ -103,7 +103,7 @@ class UploadLimitTests(ServerCase):
         # before and judged by the tools.
         seen = []
         with mock.patch.object(tools, "run_pipeline",
-                               side_effect=lambda *a, **k: seen.append(a) or []):
+                               side_effect=lambda *a, **k: seen.append(a) or helpers.verdict_steps()):
             raw = b'{"bomFormat": "CycloneDX", "specVersion": "1.7", "version": 1, "version": 2}'
             status, _, data = self.post({"cbom": b64(raw), "answers": None})
         self.assertEqual(status, 200, data)
@@ -122,7 +122,7 @@ class AcceptedShapesTests(ServerCase):
 
         def fake(toolset, sandbox, cbom_bytes, spec, answers, date, timeout, tmp_root=None):
             seen.append((spec, cbom_bytes, answers))
-            return []
+            return helpers.verdict_steps()
 
         with mock.patch.object(tools, "run_pipeline", side_effect=fake):
             for fmt, version in (("bomFormat", "1.6"), ("bomFormat", "1.7"), ("specFormat", "2.0")):

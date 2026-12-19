@@ -1,9 +1,10 @@
 """Per-user history: one JSON file per user in the data directory.
 
 An entry holds the SHA-256 of the uploaded CBOM (and of the answers file, when
-one was sent), the UTC date, the tool commit, and for each tool its exit status
-and the counts read from its own output. Nothing of the CBOM or the answers
-file itself is written here.
+one was sent), the UTC date, the tool commit, the run's result type and
+request id, and for each tool its exit status (and whether the step timeout
+stopped it) and the counts read from its own output. Nothing of the CBOM or
+the answers file itself is written here.
 """
 
 import datetime
@@ -20,6 +21,8 @@ COMMIT = re.compile(r"^([0-9a-f]{40}|unknown)$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TOOL = re.compile(r"^[a-z0-9_]+\.py$")
 COUNT_KEY = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+REQUEST_ID = re.compile(r"^r[0-9a-f]{24}$")
+RESULTS = ("evaluated", "input_refused", "tool_error", "limit", "infrastructure")
 
 
 def today_utc():
@@ -44,8 +47,10 @@ def clean_entry(entry):
         if not TOOL.match(step.get("tool", "")):
             raise ValueError("not a tool name")
         out = {"tool": step["tool"]}
-        if isinstance(step.get("exit"), int):
+        if isinstance(step.get("exit"), int) and not isinstance(step.get("exit"), bool):
             out["exit"] = step["exit"]
+        if step.get("timedOut") is True:
+            out["timedOut"] = True
         for key in ("failedRows", "summary"):
             counts = _counts(step.get(key))
             if counts is not None:
@@ -57,6 +62,10 @@ def clean_entry(entry):
         if not (isinstance(value, str) and HEX64.match(value)):
             raise ValueError("not a history entry")
         kept["answersSha256"] = value
+    if entry.get("result") in RESULTS:
+        kept["result"] = entry["result"]
+    if isinstance(entry.get("requestId"), str) and REQUEST_ID.match(entry["requestId"]):
+        kept["requestId"] = entry["requestId"]
     kept["steps"] = steps
     return kept
 

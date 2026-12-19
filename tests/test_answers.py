@@ -143,7 +143,10 @@ class AnswersEndToEndTests(ServerCase):
         self.assertNothingLeft()
         entries = self.history()
         self.assertEqual(len(entries), 1)
-        self.assertEqual(set(entries[0]), {"sha256", "answersSha256", "date", "toolCommit", "steps"})
+        self.assertEqual(set(entries[0]), {"sha256", "answersSha256", "date", "toolCommit",
+                                           "result", "requestId", "steps"})
+        self.assertEqual((entries[0]["result"], entries[0]["requestId"]),
+                         ("evaluated", data["requestId"]))
         self.assertEqual(entries[0]["answersSha256"], sha256(answers))
         self.assertEqual([s["tool"] for s in entries[0]["steps"]],
                          ["scanner_to_profile.py", "validate_cbom.py", "evaluate_policy.py"])
@@ -195,7 +198,8 @@ class AnswersEndToEndTests(ServerCase):
         self.assertEqual(data["error"], err)
         self.assertEqual((data["tool"], data["exit"]), ("scanner_to_profile.py", 2))
         self.assertEqual(set(data), {"error", "tool", "exit", "sha256", "answersSha256", "date",
-                                     "toolCommit", "history"})
+                                     "toolCommit", "history", "result", "requestId"})
+        self.assertEqual(data["result"], "input_refused")
         # Only the converter ran; the history keeps the line and nothing else.
         self.assertEqual(len(self.listings), 1)
         self.assertNothingLeft()

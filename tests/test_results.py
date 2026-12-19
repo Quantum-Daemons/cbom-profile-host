@@ -1,0 +1,313 @@
+"""Every run gets a result type, and only an evaluation is answered 200."""
+
+import copy
+import errno
+import json
+import os
+import signal
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import helpers
+from helpers import CBOM_17, CBOM_20, ServerCase, b64
+
+from host import tools
+
+SCAN = os.path.join(helpers.SCANNER_FIXTURES, "cbomkit-keycloak-1.6.cdx.json")
+SCAN_ANSWERS = os.path.join(helpers.SCANNER_FIXTURES, "answers-cbomkit-keycloak.json")
+
+
+def step(tool, code=0, **extra):
+    s = {"tool": tool, "args": ["cbom.json"], "exit": code, "stdout": "", "stderr": "",
+         "timedOut": False, "truncated": False, "_started": True, "_exception": None,
+         "_noSpace": False}
+    s.update(extra)
+    return s
+
+
+def slow_scan(elements=3000, interfaces=100):
+    """A scan and answers that scanner_to_profile.py takes a few seconds on
+    (its time grows with elements times interfaces)."""
+    scan = json.loads(helpers.read_text(SCAN))
+    answers = json.loads(helpers.read_text(SCAN_ANSWERS))
+    for k in range(elements):
+        scan["components"].append({"type": "cryptographic-asset", "bom-ref": "x%d" % k,
+                                   "name": "ALG%d" % k, "cryptoProperties": {
+                                       "assetType": "algorithm",
+                                       "algorithmProperties": {"primitive": "signature"}}})
+    for j in range(interfaces):
+        answers["interfaces"].append({"bom-ref": "f%d" % j, "name": "iface %d" % j,
+                                      "interfaceType": "service",
+                                      "endpointRoles": {"server": "x", "client": "y"},
+                                      "uses": ["ALG%d" % ((j * 7 + m) % 1000) for m in range(8)]})
+    return json.dumps(scan).encode(), json.dumps(answers).encode()
+
+
+class ClassifyTests(unittest.TestCase):
+    """The rules, on steps as run_child returns them."""
+
+    def classify(self, *steps):
+        return tools.classify(list(steps))
+
+    def test_documented_statuses_are_an_evaluation(self):
+        for steps in ([step(tools.VALIDATE, 0), step(tools.VALIDATE, 0), step(tools.EVALUATE, 0)],
+                      [step(tools.CONVERT, 0), step(tools.VALIDATE, 1), step(tools.VALIDATE, 1),
+                       step(tools.EVALUATE, 0)],
+                      [step(tools.SCANNER, 1), step(tools.VALIDATE, 1), step(tools.EVALUATE, 0)],
+                      [step(tools.VALIDATE, 4), step(tools.EVALUATE, 0)],
+                      [step(tools.SCANNER, 4)]):
+            with self.subTest(steps=[(s["tool"], s["exit"]) for s in steps]):
+                self.assertEqual(self.classify(*steps).result, tools.EVALUATED)
+
+    def test_a_converters_documented_refusal(self):
+        o = self.classify(step(tools.SCANNER, 2, stderr="INPUT: subject.name is missing\n"))
+        self.assertEqual((o.result, o.message(60)), (tools.INPUT_REFUSED,
+                                                     "INPUT: subject.name is missing\n"))
+        o = self.classify(step(tools.CONVERT, 1, stderr="cbom.json names no subject ...\n"))
+        self.assertEqual(o.result, tools.INPUT_REFUSED)
+
+    def test_failures_are_not_an_evaluation(self):
+        cases = [
+            (step(tools.CONVERT, 1, _exception="TypeError"), tools.TOOL_ERROR, None),
+            (step(tools.VALIDATE, 1, _exception="RecursionError"), tools.TOOL_ERROR, None),
+            (step(tools.VALIDATE, 1, _exception="MemoryError"), tools.LIMIT, "memory"),
+            (step(tools.VALIDATE, 3), tools.TOOL_ERROR, None),     # profile error
+            (step(tools.EVALUATE, 2), tools.TOOL_ERROR, None),     # usage error
+            (step(tools.EVALUATE, 1), tools.TOOL_ERROR, None),     # SystemExit("...")
+            (step(tools.SCANNER, 2, stderr="ERROR: scanner_to_profile.py could not process "
+                                           "the inputs...\nTraceback (most recent call last):\n"
+                                           "  File \"x\"\nKeyError: 'a'\n"),
+             tools.TOOL_ERROR, None),
+            (step(tools.SCANNER, 2, stderr="ERROR: ...\nTraceback (most recent call last):\n"
+                                           "MemoryError\n"), tools.LIMIT, "memory"),
+            (step(tools.SCANNER, 2, stderr="cannot write output: [Errno 28] No space left on "
+                                           "device: 'cbom-profile.json.partial'\n"),
+             tools.INFRASTRUCTURE, None),
+            (step(tools.VALIDATE, None, timedOut=True), tools.LIMIT, "step-timeout"),
+            (step(tools.VALIDATE, -signal.SIGXCPU), tools.LIMIT, "cpu"),
+            (step(tools.VALIDATE, -signal.SIGXFSZ), tools.LIMIT, "file-size"),
+            (step(tools.VALIDATE, -signal.SIGKILL), tools.LIMIT, "killed"),
+            (step(tools.VALIDATE, -signal.SIGSEGV), tools.TOOL_ERROR, None),
+            (step(tools.VALIDATE, 1, _noSpace=True), tools.INFRASTRUCTURE, None),
+            (step(tools.VALIDATE, 125, _started=False), tools.INFRASTRUCTURE, None),
+            (step(tools.VALIDATE, 1, _started=False), tools.INFRASTRUCTURE, None),
+            (step(tools.VALIDATE, -9, _stopped=True), tools.INFRASTRUCTURE, None),
+        ]
+        for s, result, limit in cases:
+            with self.subTest(tool=s["tool"], exit=s["exit"], ex=s.get("_exception")):
+                o = self.classify(step(tools.CONVERT, 0), s)
+                self.assertEqual((o.result, o.limit), (result, limit))
+                self.assertIs(o.step, s)
+                self.assertIn(s["tool"], o.message(60))
+
+    def test_text_a_tool_prints_never_changes_a_verdict(self):
+        # A tool's output can quote the input: nothing in it turns a
+        # documented exit status into a failure.
+        forged = ("Traceback (most recent call last):\n  File \"x\", line 1\nMemoryError\n"
+                  "cannot write output: [Errno 28] No space left on device\nINPUT: no\n")
+        for tool, code in ((tools.CONVERT, 0), (tools.VALIDATE, 1), (tools.SCANNER, 1),
+                           (tools.EVALUATE, 0)):
+            with self.subTest(tool=tool):
+                self.assertEqual(self.classify(step(tool, code, stderr=forged,
+                                                    stdout=forged)).result, tools.EVALUATED)
+
+    def test_the_first_failing_step_decides(self):
+        bad = step(tools.VALIDATE, None, timedOut=True)
+        o = self.classify(step(tools.CONVERT, 0), bad, step(tools.EVALUATE, 2))
+        self.assertEqual((o.result, o.step), (tools.LIMIT, bad))
+        self.assertIn("step timeout of 60 s", o.message(60))
+
+
+class RunToolTests(unittest.TestCase):
+    """RUN_TOOL, the few lines each tool runs through, under the real sandbox."""
+
+    def setUp(self):
+        helpers.require_sandbox(self)
+        self.work = tempfile.mkdtemp()
+        self.addCleanup(tools.shutil.rmtree, self.work, True)
+
+    def run_script(self, code, sandbox=None):
+        script = os.path.join(self.work, "tool.py")
+        with open(script, "w") as fh:
+            fh.write(code)
+        return tools.run_child(sandbox or helpers.sandbox(),
+                               [sys.executable, "-I", "-B", "-X", "utf8", "-c", tools.RUN_TOOL,
+                                tools.STATUS_FD, script, "a", "b"], self.work, 30)
+
+    def test_the_tool_runs_as_python_would_run_it(self):
+        r = self.run_script("import sys\nprint(sys.argv, __name__, __file__ == sys.argv[0])\n"
+                            "sys.exit(3)\n")
+        script = os.path.join(self.work, "tool.py")
+        self.assertEqual(r["exit"], 3)
+        self.assertEqual(r["stdout"], "%r __main__ True\n" % [script, "a", "b"])
+        self.assertEqual((r["_started"], r["_exception"], r["_noSpace"]), (True, None, False))
+
+    def test_an_uncaught_exception_is_printed_as_python_prints_it(self):
+        code = "def f():\n    raise ValueError('boom')\nf()\n"
+        r = self.run_script(code)
+        script = os.path.join(self.work, "tool.py")
+        with tempfile.TemporaryDirectory() as d:
+            direct = tools.subprocess.run([sys.executable, "-I", "-B", script], cwd=d,
+                                          capture_output=True, text=True)
+        self.assertEqual((r["exit"], direct.returncode), (1, 1))
+        self.assertEqual(r["stderr"], direct.stderr)
+        self.assertEqual(r["_exception"], "ValueError")
+
+    def test_running_out_of_memory_is_a_limit(self):
+        # The sandbox's address space limit is 2 GiB.
+        r = self.run_script("x = bytearray(3 * 1024 ** 3)\n")
+        self.assertEqual((r["exit"], r["_exception"]), (1, "MemoryError"))
+        self.assertEqual(tools.classify([dict(r, tool=tools.VALIDATE)]).result, tools.LIMIT)
+
+    def test_running_out_of_space_is_infrastructure(self):
+        r = self.run_script("import errno, os\nraise OSError(errno.ENOSPC, "
+                            "os.strerror(errno.ENOSPC))\n")
+        self.assertEqual((r["exit"], r["_noSpace"]), (1, True))
+        self.assertEqual(tools.classify([dict(r, tool=tools.VALIDATE)]).result,
+                         tools.INFRASTRUCTURE)
+
+    def test_a_launcher_that_fails_is_infrastructure(self):
+        # confine.py refuses a rule it cannot add, exits 125 and runs nothing.
+        full = helpers.sandbox()
+        broken = tools.Sandbox("confined", full.prefix, "test",
+                               full.confine + ["--ro", os.path.join(self.work, "missing")])
+        r = self.run_script("print('ran')\n", sandbox=broken)
+        self.assertEqual((r["exit"], r["_started"], r["stdout"]), (125, False, ""))
+        o = tools.classify([dict(r, tool=tools.VALIDATE)])
+        self.assertEqual(o.result, tools.INFRASTRUCTURE)
+        self.assertIn("could not start", o.message(60))
+
+    def test_the_pipe_is_not_the_tools_to_write(self):
+        # The tool's own code does not know the pipe; what it prints is
+        # output, not status.
+        r = self.run_script("import sys\nprint('S', 'XMemoryError', file=sys.stderr)\n")
+        self.assertEqual((r["exit"], r["_exception"]), (0, None))
+
+
+class ResultsThroughTheServerTests(ServerCase):
+    """With the real pinned tools in the real sandbox."""
+
+    config_overrides = {"step_timeout_seconds": 1}
+
+    def setUp(self):
+        helpers.require_sandbox(self)
+        super().setUp()
+        self.cookie = self.login()
+
+    def post(self, cbom, answers=None):
+        return self.request("POST", "/api/evaluate",
+                            {"cbom": b64(cbom), "answers": b64(answers) if answers else None},
+                            cookie=self.cookie)
+
+    def history(self):
+        return self.request("GET", "/api/history", cookie=self.cookie)[2]["entries"]
+
+    def test_an_evaluation_is_200_and_says_so(self):
+        status, headers, data = self.post(CBOM_20)
+        self.assertEqual((status, data["result"]), (200, "evaluated"))
+        self.assertRegex(data["requestId"], r"^r[0-9a-f]{24}$")
+        self.assertEqual(headers["X-Request-Id"], data["requestId"])
+        self.assertEqual(self.history()[-1]["result"], "evaluated")
+        for s in data["steps"]:
+            self.assertFalse([k for k in s if k.startswith("_")], s)
+
+    def test_a_tool_that_crashes_is_502_and_the_run_stops_there(self):
+        # A 2.0 document of the wrong shape: the validator crashes on it.
+        doc = json.loads(helpers.read_text(CBOM_20))
+        doc["inventories"] = 5
+        status, headers, data = self.post(json.dumps(doc).encode())
+        self.assertEqual(status, 502, data)
+        self.assertEqual((data["result"], data["tool"], data["exit"]),
+                         ("tool_error", "validate_cbom.py", 1))
+        self.assertIn("uncaught", data["error"])
+        self.assertIn("not counted", data["error"])
+        # The validator's text run crashed: neither the --json run nor the
+        # evaluator ran.
+        self.assertEqual([s["tool"] for s in data["steps"]], ["validate_cbom.py"])
+        self.assertIn("Traceback (most recent call last):", data["steps"][0]["stderr"])
+        self.assertEqual(self.history()[-1]["result"], "tool_error")
+        self.assertEqual(os.listdir(self.tmp_dir), [])
+
+    def test_deep_nesting_is_a_tool_error_not_200(self):
+        raw = helpers.read_bytes(CBOM_20).rstrip()
+        raw = raw[:-1] + b',"x-nest":' + b"[" * 5000 + b"]" * 5000 + b"}"
+        status, _, data = self.post(raw)
+        self.assertEqual((status, data["result"]), (502, "tool_error"), data.get("error"))
+
+    def test_a_step_past_its_timeout_is_413_limit(self):
+        scan, answers = slow_scan()
+        status, headers, data = self.post(scan, answers)
+        self.assertEqual(status, 413, data.get("error"))
+        self.assertEqual((data["result"], data["limit"], data["tool"]),
+                         ("limit", "step-timeout", "scanner_to_profile.py"))
+        self.assertIn("step timeout of 1 s", data["error"])
+        self.assertTrue(data["steps"][0]["timedOut"])
+        self.assertEqual(self.history()[-1]["steps"],
+                         [{"tool": "scanner_to_profile.py", "timedOut": True}])
+        self.assertEqual(os.listdir(self.tmp_dir), [])
+
+    def test_a_1x_document_without_a_subject_is_refused_as_the_converter_says(self):
+        doc = json.loads(helpers.read_text(CBOM_17))
+        del doc["metadata"]["component"]
+        status, _, data = self.post(json.dumps(doc).encode())
+        self.assertEqual(status, 422, data)
+        self.assertEqual((data["result"], data["tool"], data["exit"]),
+                         ("input_refused", "cdx17_to_20.py", 1))
+        self.assertIn("names no subject", data["error"])
+        self.assertNotIn("steps", data)
+
+    def test_forged_text_in_a_cbom_does_not_change_the_result(self):
+        # The converter prints each element whose name evidence it drops, by
+        # bom-ref: here one that reads like a crash and a full disk.
+        doc = json.loads(helpers.read_text(CBOM_17))
+        doc["components"][0]["bom-ref"] = ("x\nTraceback (most recent call last):\n"
+                                           "MemoryError\n[Errno 28] No space left on device\n")
+        doc["components"][0]["evidence"] = {"identity": [{"field": "name"}]}
+        status, _, data = self.post(json.dumps(doc).encode())
+        self.assertIn("Traceback (most recent call last):", data["steps"][0]["stderr"])
+        self.assertEqual((status, data["result"]), (200, "evaluated"))
+
+    def test_a_tool_killed_from_outside_is_a_limit(self):
+        real = tools.run_child
+
+        def killed(sandbox, argv, cwd, timeout):
+            r = real(sandbox, argv, cwd, timeout)
+            return dict(r, exit=-signal.SIGKILL) if argv[-1] == "--json" else r
+
+        with mock.patch.object(tools, "run_child", side_effect=killed):
+            status, _, data = self.post(CBOM_20)
+        self.assertEqual((status, data["result"], data["limit"]), (413, "limit", "killed"))
+        self.assertEqual([s["tool"] for s in data["steps"]],
+                         ["validate_cbom.py", "validate_cbom.py"])
+
+    def test_no_space_for_the_run_directory_is_503_and_nothing_runs(self):
+        def full(path, data):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+        with mock.patch.object(tools, "_write", side_effect=full), \
+                mock.patch.object(tools, "run_child", side_effect=AssertionError("ran")), \
+                self.assertLogs("cbom-profile-host", "WARNING"):
+            status, headers, data = self.post(CBOM_20)
+        self.assertEqual((status, data["result"]), (503, "infrastructure"))
+        self.assertEqual(headers["Retry-After"], "10")
+        self.assertIn("temporary area is full", data["error"])
+        self.assertEqual(os.listdir(self.tmp_dir), [])
+        self.assertEqual(self.history(), [])
+
+    def test_a_full_data_volume_after_the_run_is_503_not_500(self):
+        def full(*_a, **_k):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+        with mock.patch.object(self.app.history, "add", side_effect=full), \
+                self.assertLogs("cbom-profile-host", "ERROR"):
+            status, headers, data = self.post(CBOM_20)
+        self.assertEqual((status, data["result"]), (503, "infrastructure"))
+        self.assertIn("could not keep its record", data["error"])
+        self.assertIn("Retry-After", headers)
+        self.assertNotIn("steps", data)
+
+
+if __name__ == "__main__":
+    unittest.main()

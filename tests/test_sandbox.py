@@ -220,8 +220,10 @@ class NoSandboxServerTests(ServerCase):
 
     def test_the_server_refuses_to_run_and_says_why(self):
         cookie = self.login()
-        status, _, data = self.request("POST", "/api/evaluate",
-                                       {"cbom": b64(helpers.CBOM_20), "answers": None}, cookie=cookie)
+        with self.assertLogs("cbom-profile-host", "WARNING"):
+            status, _, data = self.request("POST", "/api/evaluate",
+                                           {"cbom": b64(helpers.CBOM_20), "answers": None},
+                                           cookie=cookie)
         self.assertEqual(status, 503)
         self.assertIn("sandbox", data["error"])
         status, _, data = self.request("GET", "/api/status", cookie=cookie)
@@ -240,7 +242,8 @@ class LandlockOffServerTests(ServerCase):
 
     def test_runs_are_refused_and_the_status_says_why(self):
         cookie = self.login()
-        with mock.patch.object(tools, "run_pipeline", side_effect=AssertionError("ran")):
+        with mock.patch.object(tools, "run_pipeline", side_effect=AssertionError("ran")), \
+                self.assertLogs("cbom-profile-host", "WARNING"):
             status, _, data = self.request("POST", "/api/evaluate",
                                            {"cbom": b64(helpers.CBOM_20), "answers": None},
                                            cookie=cookie)

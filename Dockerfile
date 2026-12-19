@@ -40,7 +40,15 @@ WORKDIR /app
 EXPOSE 8080
 VOLUME ["/data"]
 
+# Readiness, not liveness: "healthy" means a run started now would run in the
+# sandbox, with room for it (docs/deploy.md, "Health"). /healthz only says the
+# process answers. The webhook receiver, run from this image, sets
+# CBOM_HOST_HEALTH_URL to its own /readyz.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-I", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4).status == 200 else 1)"]
+    CMD ["python", "-I", "-c", "import os, sys, urllib.request; sys.exit(0 if urllib.request.urlopen(os.environ.get('CBOM_HOST_HEALTH_URL') or 'http://127.0.0.1:8080/readyz', timeout=4).status == 200 else 1)"]
 
+# On SIGTERM (docker stop) the service stops taking requests, lets running
+# runs end for CBOM_HOST_SHUTDOWN_GRACE_SECONDS (8 s, within docker stop's
+# 10 s), stops the rest and exits.
+STOPSIGNAL SIGTERM
 CMD ["python", "-I", "-B", "-m", "host"]
