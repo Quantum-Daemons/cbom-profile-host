@@ -238,6 +238,24 @@ class RunQueueTests(unittest.TestCase):
             q.admit("a")
         self.assertEqual(cm.exception.result, "infra_failure")
 
+    def test_a_free_slot_goes_to_the_first_admitted(self):
+        q = runs.RunQueue(1, 1, 2, 5, 10)
+        a = q.admit("a")
+        q.wait(a)
+        b, c = q.admit("b"), q.admit("c")
+        late = threading.Thread(target=q.wait, args=(c,), daemon=True)
+        late.start()                         # c waits before b does
+        q.release(a)
+        late.join(0.7)                       # longer than wait()'s own 0.5 s tick
+        self.assertFalse(c.running)
+        q.wait(b)
+        self.assertTrue(b.running)
+        q.release(b)
+        late.join(5)
+        self.assertTrue(c.running)
+        q.release(c)
+        self.assertEqual(q.counts(), {"running": 0, "waiting": 0})
+
 
 if __name__ == "__main__":
     unittest.main()
