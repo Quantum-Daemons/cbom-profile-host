@@ -14,10 +14,10 @@ function byId(id) { return document.getElementById(id); }
 // The result types of a run (host/tools.py, RESULTS).
 const RESULT_TEXT = {
   evaluated: "evaluated",
-  input_refused: "the input was refused by a converter (not counted)",
+  input_rejected: "the input was refused (not counted)",
   tool_error: "a tool failed (not counted)",
   limit: "a limit stopped a tool (not counted)",
-  infrastructure: "the service could not run or keep it (not counted)",
+  infra_failure: "the service could not run or keep it (not counted)",
 };
 
 function list(items) {
@@ -146,10 +146,9 @@ function renderStatus(s) {
   byId("retention").textContent =
     "Kept for each run: the SHA-256 of the CBOM and of the answers file (when sent), the " +
     "date, the tool commit, the result, and each tool's exit status and counts. Entries " +
-    "older than " + s.retentionDays + " days are removed." +
-    (s.billing && s.billing.enabled ? " Deleting the history does not delete the billing " +
-      "ledger's line for each run (the account, the result and the time; no file and no " +
-      "finding)." : "");
+    "older than " + s.retentionDays + " days are removed. You can delete the evaluation " +
+    "history; the separate billing record (account, time, result type, credits; no CBOM, " +
+    "answers or SHA-256) remains.";
 }
 
 // ------------------------------------------------------------------ report
@@ -166,6 +165,11 @@ function outputBlock(article, title, text, label) {
 function renderSteps(r) {
   const head = byId("report-head");
   head.replaceChildren();
+  const warn = byId("report-warning");
+  warn.hidden = !r.unassessable;
+  warn.textContent = r.unassessable
+    ? (r.assessment || "Not assessed: the CBOM declares no interfaces; an empty summary is not a finding.")
+    : "";
   kv(head, "SHA-256 of the CBOM", r.sha256);
   if (r.answersSha256) kv(head, "SHA-256 of the answers file", r.answersSha256);
   kv(head, "Date (UTC)", r.date);
@@ -316,7 +320,10 @@ document.addEventListener("DOMContentLoaded", () => {
         msg.textContent = "This repeats request " + r.data.requestId + "; nothing was run.";
       } else if (r.status === 200) {
         renderSteps(r.data);
-        status.textContent = "Done: " + r.data.steps.length + " tool runs. The report is below.";
+        status.textContent = (r.data.result === "evaluated"
+          ? "Done: " + r.data.steps.length + " tool runs."
+          : "Result: " + r.data.result + ". " + r.data.steps.length + " tool runs.") +
+          " The report is below.";
         await loadHistory();
         byId("report-h").focus();
       } else if (r.data && Array.isArray(r.data.steps)) {

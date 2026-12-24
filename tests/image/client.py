@@ -92,26 +92,27 @@ def main(base, password_file, repo):
                       "answers": b64(*scanner, "answers-network-scan.json")})
     check("answers the converter refuses: 422 with its message",
           status == 422 and r.get("error", "").startswith("INPUT: ")
-          and r.get("result") == "input_refused"
+          and r.get("result") == "input_rejected"
           and r.get("tool") == "scanner_to_profile.py" and "steps" not in r, r.get("error"))
 
     status, r = call("POST", "/api/evaluate",
                      {"cbom": base64.b64encode(json.dumps(
                          {"specFormat": "CycloneDX", "specVersion": "2.0",
                           "inventories": 5}).encode()).decode(), "answers": None})
-    check("a tool that crashes: 502 tool_error, not 200",
-          status == 502 and r.get("result") == "tool_error", "%s %s" % (status, r.get("error")))
+    check("a wrong shape is refused 422, not a tool crash",
+          status == 422 and r.get("result") == "input_rejected"
+          and "inventories" in r.get("error", ""), "%s %s" % (status, r.get("error")))
 
     status, h = call("GET", "/api/history")
     entries = h.get("entries", [])
-    check("the history has five entries, three with the answers' SHA-256",
-          len(entries) == 5 and sum("answersSha256" in e for e in entries) == 3, len(entries))
+    check("the history has four entries, three with the answers' SHA-256",
+          len(entries) == 4 and sum("answersSha256" in e for e in entries) == 3, len(entries))
     check("each entry has its result type",
-          [e.get("result") for e in entries] == ["evaluated", "evaluated", "input_refused",
-                                                 "input_refused", "tool_error"],
+          [e.get("result") for e in entries] == ["evaluated", "evaluated", "input_rejected",
+                                                 "input_rejected"],
           [e.get("result") for e in entries])
     status, d = call("DELETE", "/api/history")
-    check("the history is deleted", status == 200 and d.get("deleted") == 5, d)
+    check("the history is deleted", status == 200 and d.get("deleted") == 4, d)
     return 0 if all(results) else 1
 
 

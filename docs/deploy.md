@@ -70,35 +70,39 @@ admitted, a `requestId` (also in `X-Request-Id`):
 
 | Status | `result` | When |
 |---|---|---|
-| 200 | `evaluated` | every step ended with one of its tool's documented statuses: the validator's 0 conforms, 1 does not conform, 4 refused; the evaluator's 0; the converters' 0 (and the scanner's 1 and 4, the validator's) |
-| 422 | `input_refused` | `scanner_to_profile.py` exited 2 with stderr starting `INPUT: `, or `cdx17_to_20.py` exited 1 (a 1.x document without `metadata.component`): `error` is that stderr, unchanged, and no other tool ran |
-| 502 | `tool_error` | a tool ended with an uncaught exception (other than `MemoryError`), an exit status it does not document (such as the validator's 3, a profile error), or a signal other than the limits' |
-| 413 | `limit` | the step timeout (`limit`: `step-timeout`), or the CPU time (`cpu`), memory (`memory`: `MemoryError` under the 2 GiB address space limit), file size (`file-size`) limit, or a SIGKILL from outside, most likely for memory (`killed`) |
-| 503 | `infrastructure` | the sandbox could not start the tool, a tool ran out of space in its run directory, the service was stopping, or the run's record could not be written (with `Retry-After`) |
+| 200 | `evaluated` | every step ended with one of its tool's documented statuses: the validator's 0 conforms, 1 does not conform, 4 refused; the evaluator's 0; the converters' 0 (and the scanner's 1 and 4, the validator's); also carries `charge` and `balance` when `CBOM_HOST_BILLING=1` |
+| 422 | `input_rejected` | `scanner_to_profile.py` exited 2 with stderr starting `INPUT: `: `error` is that stderr, unchanged, and no other tool ran |
+| 200 | `input_rejected` | `cdx17_to_20.py` exited 1 (a 1.x document without `metadata.component`): `error` is that stderr; or the validator's `--json` report lists no interfaces: the answer is marked `unassessable` with assessment "not assessed: the CBOM declares no interfaces; an empty summary is not a finding" and is not charged |
+| 200 | `tool_error` | a tool ended with an uncaught exception (other than `MemoryError`), an exit status it does not document (such as the validator's 3, a profile error), or a signal other than the limits' |
+| 200 | `limit` | the step timeout (`limit`: `step-timeout`), the CPU time (`cpu`), memory (`memory`: `MemoryError` under the 2 GiB address space limit), file size (`file-size`) limit, or a SIGKILL from outside, most likely for memory (`killed`) |
+| 200 | `infra_failure` | the sandbox could not start the tool, or a tool ran out of space in its run directory; `503` with `Retry-After` when the service was stopping, storage is full, or the run's record could not be written |
 
 - **200** also has `sha256` (of the CBOM), `answersSha256` (with answers),
   `date`, `toolCommit`, `steps` (for each: `tool`, `args`, `exit`, `stdout`,
   `stderr`, `timedOut`, `truncated`, and `outputFile` with the document a
   converter wrote) and `history`, the entry kept. The tools' output is as
   they printed it; nothing is added or reworded.
-- **422, 502, 413, 503 after a run** have the same head, `history`, `error`
-  (what happened), `tool` and `exit` (of the step that decided), `limit` for
-  413, and `steps` for 502, 413 and 503. With billing on, the steps other
-  than the one that decided show only their exit status (`outputWithheld`),
-  since the run is not counted.
-- **Before any tool runs**, `result` is `rejected`, `busy` or
-  `infrastructure`: a file over its limit (413); a file that is not base64
-  (400) or not one JSON object in UTF-8, a CBOM that is not CycloneDX 1.6,
-  1.7 or 2.0 (422). The answers file is parsed strictly: a key that appears
-  twice in one object, and `NaN`, `Infinity` and `-Infinity`, are refused too
-  (422). A CBOM is left to the tools on those points. With billing on, 402
-  when the account has no evaluation left. 409 while a request with the same
-  `Idempotency-Key` runs, 422 for that key with another upload, 400 for a key
-  that is not one. 429 when the account already has
-  `CBOM_HOST_MAX_RUNS_PER_ACCOUNT` runs going or waiting; 503 when every run
-  slot is taken and `CBOM_HOST_MAX_QUEUED_RUNS` wait, or no slot was free
-  for `CBOM_HOST_QUEUE_WAIT_SECONDS`, or the sandbox is not available, or a
-  readiness check fails (both with `Retry-After`). Nothing is kept of these.
+- **Answers that did not end as `evaluated`** have the same head, `history`,
+  `error` (what happened), `tool` and `exit` (of the step that decided),
+  `limit` for `limit`, and `steps`. A run that reached the tools keeps its
+  history entry and ledger line with `charge: null`; the client-disconnect
+  case answers 503 `limit` with `abandoned: true` and keeps nothing.
+- **Before any tool runs**, `result` is `input_rejected`, `limit` or
+  `infra_failure`: a JSON body over its limit (413, `limit`), a missing
+  Content-Length (411), a non-JSON content type (415, `input_rejected`); a
+  file that is not base64 (400) or not one JSON object in UTF-8, a CBOM
+  nested deeper than `CBOM_HOST_MAX_JSON_DEPTH`, wrong shape types, a CBOM
+  that is not CycloneDX 1.6, 1.7 or 2.0 (422). The answers file is parsed
+  strictly: a key that appears twice in one object, and `NaN`, `Infinity`
+  and `-Infinity`, are refused too (422). A CBOM is left to the tools on
+  those points. 402 when the account has no evaluation left. 409 while a
+  request with the same `Idempotency-Key` runs, 422 for that key with another
+  upload, 400 for a key that is not one. 429 when the account already has
+  `CBOM_HOST_MAX_RUNS_PER_ACCOUNT` runs going or waiting or exceeds
+  `CBOM_HOST_ACCOUNT_RATE_PER_MINUTE` attempts in a rolling minute; 503 when
+  every run slot is taken and the queue cap is full, or no slot was free for
+  `CBOM_HOST_QUEUE_WAIT_SECONDS`, or the sandbox is not available, or a
+  readiness check fails (with `Retry-After`). Nothing is kept of these.
 
 The history entry has the same fields for every run that reached the tools:
 the SHA-256 of the CBOM and of the answers file, the date, the tool commit,
@@ -213,16 +217,18 @@ cbom.example.org {
     `CBOM_HOST_ALLOW_NO_SANDBOX=1` runs go on, unconfined, but the service is
     not ready.
   - `data`: at least `CBOM_HOST_MIN_FREE_DATA_BYTES` free on the data volume.
-  - `tmp`: the temporary area holds `CBOM_HOST_TMP_BYTES_PER_RUN` (by default
-    twice the CBOM limit, plus the answers limit, plus 1 MiB: about 11 MiB)
-    for each of the `CBOM_HOST_MAX_PARALLEL_RUNS` slots, and has that much free
-    for the slots not in use. With 2 slots, `--tmpfs /tmp:...,size=64m` is
-    enough; raise the size with the slots.
+  - `tmp`: the temporary area holds `CBOM_HOST_TMP_BYTES_PER_RUN` (default
+    12 MiB) times `CBOM_HOST_MAX_PARALLEL_RUNS`, plus
+    `CBOM_HOST_TMPFS_MARGIN_BYTES` (default 8 MiB), and has that much free for
+    the slots not in use. At start-up the service refuses to run when the
+    temporary area is smaller than that requirement, and removes stale
+    `run-`/`probe-` directories left by a killed process. With 2 slots,
+    `--tmpfs /tmp:...,size=64m` is enough; raise it with the slots.
   - `files`: the users file (and, with billing on, the accounts file) can be
     read.
   - `stopping`: the service is not shutting down.
 
-  A run is refused (503, `infrastructure`) for the same reasons, checked
+  A run is refused (503, `infra_failure`) for the same reasons, checked
   before it starts.
 
 The image's health check asks `/readyz`, so Docker reports the container
@@ -239,7 +245,7 @@ profile and checks that it is alive (`/healthz` 200) but not ready (`/readyz`
 - A request is admitted, or refused at once: 429 when its account already has
   `CBOM_HOST_MAX_RUNS_PER_ACCOUNT` (1) runs going or waiting, 503 when every
   one of the `CBOM_HOST_MAX_PARALLEL_RUNS` (2) slots is taken and
-  `CBOM_HOST_MAX_QUEUED_RUNS` (2 per slot) wait. An admitted request waits at
+  `CBOM_HOST_MAX_QUEUED_RUNS` (16) wait. An admitted request waits at
   most `CBOM_HOST_QUEUE_WAIT_SECONDS` (30) for a slot, then gets 503.
 - The upload is read only once the request holds a slot: a request that
   waits holds no upload in memory, and its size is checked from its
@@ -259,7 +265,7 @@ On SIGTERM (`docker stop`) or SIGINT, the service stops taking connections,
 refuses the requests that wait for a slot (503, "restarting"), and lets the
 runs in progress end for `CBOM_HOST_SHUTDOWN_GRACE_SECONDS` (8). A run that
 ends in that time is answered and counted as usual. A run still going then
-has its tool stopped: it is answered 503 `infrastructure` with `Retry-After`,
+has its tool stopped: it is answered 503 `infra_failure` with `Retry-After`,
 kept in the history as such and not counted; its upload is deleted as
 always, and the client may send it again (with the same `Idempotency-Key`).
 The service then sends the answers made, and exits 0. Sessions are kept in
@@ -305,6 +311,18 @@ cbom.example.org {
 
 The evaluation service answers 404 for `/fastspring`.
 
+## Backup and restore
+
+`python -m host.backup backup <data_dir> <archive.tar.gz>` writes the users
+file, accounts, history, ledger, products, idempotency and the FastSpring
+product map to a mode-600 tar.gz archive and prints its SHA-256. Run it from
+the same image with the data volume mounted (for example a daily cron on the
+host; keep the archive off the data volume). `restore <archive.tar.gz>
+<new_dir>` accepts only regular files and directories whose names stay inside
+the target, refuses a non-empty target, and prints what it restored; restore
+into a new or empty volume, not over the live data directory. A restore test
+is in `tests/test_stage.py` (`BackupTests`).
+
 ## Checking an image
 
 ```sh
@@ -314,7 +332,7 @@ tests/image/check.sh cbom-profile-host seccomp-cbom-profile-host.json
 runs the image as above with a throwaway user and volume, on a loopback
 port (plain HTTP, so with `CBOM_HOST_COOKIE_SECURE=0`), once Docker reports
 it healthy: a CBOM alone, a scan with answers `scanner_to_profile.py` takes,
-two it refuses, and a CBOM a tool crashes on (502), all from the repository's
+two it refuses, and a CBOM a tool crashes on (200 `tool_error`), all from the repository's
 and pkic/cbom's test fixtures. It then checks that nothing is left in the
 container's `/tmp`, that `docker stop` ends it in under 5 s with exit 0, and
 that the image holds no TEA reader; starts the payment-notification receiver
@@ -346,16 +364,20 @@ its range stops the service at start-up with the variable's name.
 | `CBOM_HOST_TMP_DIR` | the system's | where each run's directory is made |
 | `CBOM_HOST_ALLOW_NO_SANDBOX` | `0` | `1` runs the tools without the sandbox (no network namespace, no Landlock) when either layer is missing; local development only, and the page says so; the service is then not ready (`/readyz`) |
 | `CBOM_HOST_MIN_FREE_DATA_BYTES` | `33554432` | `/readyz` and runs need this much free on the data volume |
-| `CBOM_HOST_TMP_BYTES_PER_RUN` | twice the CBOM limit, plus the answers limit, plus 1 MiB | what one run may need in the temporary area (see "Health") |
+| `CBOM_HOST_MAX_JSON_DEPTH` | `512` | CBOM and answers nesting deeper than this are refused with 422 |
+| `CBOM_HOST_TMP_BYTES_PER_RUN` | `12582912` (12 MiB) | what one run may need in the temporary area (see "Health") |
 | `CBOM_HOST_READY_RECHECK_SECONDS` | `60` | the sandbox check is repeated at most this often |
 | `CBOM_HOST_MAX_RUNS_PER_ACCOUNT` | `1` | runs going or waiting for one account |
-| `CBOM_HOST_MAX_QUEUED_RUNS` | twice `CBOM_HOST_MAX_PARALLEL_RUNS` | requests that may wait for a slot |
+| `CBOM_HOST_MAX_QUEUED_RUNS` | `16` | requests that may wait for a slot |
 | `CBOM_HOST_QUEUE_WAIT_SECONDS` | `30` | at most; a request waits no longer for a slot |
 | `CBOM_HOST_RETRY_AFTER_SECONDS` | `10` | the `Retry-After` of a 429 or 503 |
 | `CBOM_HOST_MAX_PARALLEL_LOGINS` | `2` | passwords checked at once |
 | `CBOM_HOST_LOGIN_WAIT_SECONDS` | `5` | how long a login waits for its turn |
 | `CBOM_HOST_MAX_CONNECTIONS` | `64` | connections handled at once |
 | `CBOM_HOST_SHUTDOWN_GRACE_SECONDS` | `8` | how long running runs may go on after SIGTERM |
+| `CBOM_HOST_ACCOUNT_RATE_PER_MINUTE` | `30` | evaluation attempts per account in a rolling minute |
+| `CBOM_HOST_BETA_CREDITS` | `1000` | free beta credits for a new account while billing is off |
+| `CBOM_HOST_TMPFS_MARGIN_BYTES` | `8388608` (8 MiB) | added to the tmpfs requirement |
 | `CBOM_HOST_BILLING` | `0` | `1`: plans, credits and the billing ledger ([`billing.md`](billing.md)) |
 | `CBOM_HOST_LEDGER_RETENTION_DAYS` | `2557` | at least 366; a month's ledger file is removed once the whole month is older |
 | `CBOM_HOST_BILLING_UTC_OFFSET` | `+00:00` | the month of the monthly allowance is counted at this offset (`+09:00` for Japan) |

@@ -46,6 +46,11 @@ class Sessions:
             with self.lock:
                 self.items.pop(_key(token), None)
 
+    def drop_account(self, name):
+        with self.lock:
+            for k in [k for k, v in self.items.items() if v.get("name") == name]:
+                del self.items[k]
+
     def _expire(self, now):
         for k in [k for k, v in self.items.items()
                   if now - v["seen"] > self.idle or now - v["created"] > self.max]:

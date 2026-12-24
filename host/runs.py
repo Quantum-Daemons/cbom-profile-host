@@ -7,6 +7,7 @@ The server reads the request's body after it holds a slot, so a request
 that waits holds no upload in memory.
 """
 
+import collections
 import threading
 import time
 
@@ -14,7 +15,7 @@ import time
 class Refused(Exception):
     """Not admitted, or not given a slot: status, message, and Retry-After."""
 
-    def __init__(self, status, message, retry_after, result="busy"):
+    def __init__(self, status, message, retry_after, result="limit"):
         super().__init__(message)
         self.status = status
         self.message = message
@@ -47,7 +48,7 @@ class RunQueue:
 
     def _stopping(self):
         return Refused(503, "the service is restarting; send the request again shortly",
-                       self.retry_after, result="infrastructure")
+                       self.retry_after, result="infra_failure")
 
     def admit(self, account):
         """A ticket, or Refused at once: 429 when the account already has
@@ -136,4 +137,27 @@ class RunQueue:
                 if left <= 0:
                     return False
                 self.cond.wait(left)
+            return True
+
+
+class RateLimiter:
+    """At most `limit` evaluation attempts per account in a rolling minute."""
+
+    def __init__(self, limit, clock=time.monotonic):
+        self.limit = limit
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.hits = {}
+
+    def allowed(self, name):
+        if self.limit <= 0:
+            return True
+        now = self.clock()
+        with self.lock:
+            q = self.hits.setdefault(name, collections.deque())
+            while q and now - q[0] >= 60:
+                q.popleft()
+            if len(q) >= self.limit:
+                return False
+            q.append(now)
             return True

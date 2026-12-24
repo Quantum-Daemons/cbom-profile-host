@@ -26,6 +26,11 @@ class Handler(WSGIRequestHandler):
     server_version = "cbom-profile-host"
     sys_version = ""
 
+    def get_environ(self):
+        env = super().get_environ()
+        env["cph.client"] = self.connection
+        return env
+
     def log_request(self, code="-", size="-"):
         path = self.path.split("?", 1)[0]
         log.info("%s %s %s", self.command, path[:200], code)
@@ -80,7 +85,7 @@ class ThreadingServer(socketserver.ThreadingMixIn, WSGIServer):
         slots = getattr(self, "_slots", None)
         if slots is not None and not slots.acquire(blocking=False):
             body = json.dumps({"error": "too many connections; try again shortly",
-                               "result": "busy"}).encode()
+                               "result": "limit"}).encode()
             try:
                 request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
                                 b"Content-Type: application/json; charset=utf-8\r\n"

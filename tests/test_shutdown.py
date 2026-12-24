@@ -80,19 +80,19 @@ class DrainTests(ServerCase):
         self.assertLess(took, 4)
         self.assertIn("stopped 1 running tool", "\n".join(logs.output))
         status, headers, data = out[NAME]
-        self.assertEqual((status, data["result"]), (503, "infrastructure"), data)
+        self.assertEqual((status, data["result"]), (503, "infra_failure"), data)
         self.assertIn("service was stopping", data["error"])
         self.assertEqual(headers["Retry-After"], "10")
-        self.assertEqual(data["history"]["result"], "infrastructure")
+        self.assertEqual(data["history"]["result"], "infra_failure")
         # The one that waited for a slot is told to come back; nothing ran.
         status, _, data = out["other"]
-        self.assertEqual((status, data["result"]), (503, "infrastructure"))
+        self.assertEqual((status, data["result"]), (503, "infra_failure"))
         self.assertIn("restarting", data["error"])
         # And a new one is refused at once.
         status, _, data = self.request("POST", "/api/evaluate",
                                        {"cbom": b64(helpers.CBOM_20), "answers": None},
                                        cookie=cookies[NAME])
-        self.assertEqual((status, data["result"]), (503, "infrastructure"))
+        self.assertEqual((status, data["result"]), (503, "infra_failure"))
         self.assertEqual(os.listdir(self.tmp_dir), [])
 
 
@@ -184,7 +184,7 @@ class SigtermTests(unittest.TestCase):
         self.proc.send_signal(signal.SIGTERM)
         t.join(30)
         status, headers, data = out["r"]
-        self.assertEqual((status, data["result"]), (503, "infrastructure"), data.get("error"))
+        self.assertEqual((status, data["result"]), (503, "infra_failure"), data.get("error"))
         self.assertIn("Retry-After", headers)
         self.assertEqual(self.proc.wait(10), 0)
         self.assertLess(time.monotonic() - t0, 5)

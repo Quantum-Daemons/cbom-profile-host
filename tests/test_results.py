@@ -17,6 +17,8 @@ from host import tools
 
 SCAN = os.path.join(helpers.SCANNER_FIXTURES, "cbomkit-keycloak-1.6.cdx.json")
 SCAN_ANSWERS = os.path.join(helpers.SCANNER_FIXTURES, "answers-cbomkit-keycloak.json")
+SCAN_OK = os.path.join(helpers.SCANNER_FIXTURES, "source-scan-1.6.cdx.json")
+ANSWERS_OK = os.path.join(helpers.SCANNER_FIXTURES, "answers-complete.json")
 
 
 def step(tool, code=0, **extra):
@@ -63,10 +65,10 @@ class ClassifyTests(unittest.TestCase):
 
     def test_a_converters_documented_refusal(self):
         o = self.classify(step(tools.SCANNER, 2, stderr="INPUT: subject.name is missing\n"))
-        self.assertEqual((o.result, o.message(60)), (tools.INPUT_REFUSED,
+        self.assertEqual((o.result, o.message(60)), (tools.INPUT_REJECTED,
                                                      "INPUT: subject.name is missing\n"))
         o = self.classify(step(tools.CONVERT, 1, stderr="cbom.json names no subject ...\n"))
-        self.assertEqual(o.result, tools.INPUT_REFUSED)
+        self.assertEqual(o.result, tools.INPUT_REJECTED)
 
     def test_failures_are_not_an_evaluation(self):
         cases = [
@@ -84,16 +86,16 @@ class ClassifyTests(unittest.TestCase):
                                            "MemoryError\n"), tools.LIMIT, "memory"),
             (step(tools.SCANNER, 2, stderr="cannot write output: [Errno 28] No space left on "
                                            "device: 'cbom-profile.json.partial'\n"),
-             tools.INFRASTRUCTURE, None),
+             tools.INFRA_FAILURE, None),
             (step(tools.VALIDATE, None, timedOut=True), tools.LIMIT, "step-timeout"),
             (step(tools.VALIDATE, -signal.SIGXCPU), tools.LIMIT, "cpu"),
             (step(tools.VALIDATE, -signal.SIGXFSZ), tools.LIMIT, "file-size"),
             (step(tools.VALIDATE, -signal.SIGKILL), tools.LIMIT, "killed"),
             (step(tools.VALIDATE, -signal.SIGSEGV), tools.TOOL_ERROR, None),
-            (step(tools.VALIDATE, 1, _noSpace=True), tools.INFRASTRUCTURE, None),
-            (step(tools.VALIDATE, 125, _started=False), tools.INFRASTRUCTURE, None),
-            (step(tools.VALIDATE, 1, _started=False), tools.INFRASTRUCTURE, None),
-            (step(tools.VALIDATE, -9, _stopped=True), tools.INFRASTRUCTURE, None),
+            (step(tools.VALIDATE, 1, _noSpace=True), tools.INFRA_FAILURE, None),
+            (step(tools.VALIDATE, 125, _started=False), tools.INFRA_FAILURE, None),
+            (step(tools.VALIDATE, 1, _started=False), tools.INFRA_FAILURE, None),
+            (step(tools.VALIDATE, -9, _stopped=True), tools.INFRA_FAILURE, None),
         ]
         for s, result, limit in cases:
             with self.subTest(tool=s["tool"], exit=s["exit"], ex=s.get("_exception")):
@@ -166,7 +168,7 @@ class RunToolTests(unittest.TestCase):
                             "os.strerror(errno.ENOSPC))\n")
         self.assertEqual((r["exit"], r["_noSpace"]), (1, True))
         self.assertEqual(tools.classify([dict(r, tool=tools.VALIDATE)]).result,
-                         tools.INFRASTRUCTURE)
+                         tools.INFRA_FAILURE)
 
     def test_a_launcher_that_fails_is_infrastructure(self):
         # confine.py refuses a rule it cannot add, exits 125 and runs nothing.
@@ -176,7 +178,7 @@ class RunToolTests(unittest.TestCase):
         r = self.run_script("print('ran')\n", sandbox=broken)
         self.assertEqual((r["exit"], r["_started"], r["stdout"]), (125, False, ""))
         o = tools.classify([dict(r, tool=tools.VALIDATE)])
-        self.assertEqual(o.result, tools.INFRASTRUCTURE)
+        self.assertEqual(o.result, tools.INFRA_FAILURE)
         self.assertIn("could not start", o.message(60))
 
     def test_the_pipe_is_not_the_tools_to_write(self):
@@ -205,7 +207,8 @@ class ResultsThroughTheServerTests(ServerCase):
         return self.request("GET", "/api/history", cookie=self.cookie)[2]["entries"]
 
     def test_an_evaluation_is_200_and_says_so(self):
-        status, headers, data = self.post(CBOM_20)
+        status, headers, data = self.post(helpers.read_bytes(SCAN_OK),
+                                          helpers.read_bytes(ANSWERS_OK))
         self.assertEqual((status, data["result"]), (200, "evaluated"))
         self.assertRegex(data["requestId"], r"^r[0-9a-f]{24}$")
         self.assertEqual(headers["X-Request-Id"], data["requestId"])
@@ -213,33 +216,33 @@ class ResultsThroughTheServerTests(ServerCase):
         for s in data["steps"]:
             self.assertFalse([k for k in s if k.startswith("_")], s)
 
-    def test_a_tool_that_crashes_is_502_and_the_run_stops_there(self):
-        # A 2.0 document of the wrong shape: the validator crashes on it.
+    def test_an_empty_interface_list_is_unassessable_not_evaluated(self):
+        status, _, data = self.post(CBOM_20)
+        self.assertEqual((status, data["result"]), (200, "input_rejected"))
+        self.assertTrue(data["unassessable"])
+        self.assertIn("not assessed", data["assessment"])
+        self.assertEqual(self.history()[-1]["result"], "input_rejected")
+
+    def test_a_wrong_shape_is_refused_as_422_not_a_tool_crash(self):
         doc = json.loads(helpers.read_text(CBOM_20))
         doc["inventories"] = 5
-        status, headers, data = self.post(json.dumps(doc).encode())
-        self.assertEqual(status, 502, data)
-        self.assertEqual((data["result"], data["tool"], data["exit"]),
-                         ("tool_error", "validate_cbom.py", 1))
-        self.assertIn("uncaught", data["error"])
-        self.assertIn("not counted", data["error"])
-        # The validator's text run crashed: neither the --json run nor the
-        # evaluator ran.
-        self.assertEqual([s["tool"] for s in data["steps"]], ["validate_cbom.py"])
-        self.assertIn("Traceback (most recent call last):", data["steps"][0]["stderr"])
-        self.assertEqual(self.history()[-1]["result"], "tool_error")
+        status, _, data = self.post(json.dumps(doc).encode())
+        self.assertEqual((status, data["result"]), (422, "input_rejected"), data)
+        self.assertIn("inventories must be a JSON array", data["error"])
+        self.assertEqual(self.history(), [])
         self.assertEqual(os.listdir(self.tmp_dir), [])
 
-    def test_deep_nesting_is_a_tool_error_not_200(self):
+    def test_deep_nesting_is_refused_as_422_too_deep(self):
         raw = helpers.read_bytes(CBOM_20).rstrip()
         raw = raw[:-1] + b',"x-nest":' + b"[" * 5000 + b"]" * 5000 + b"}"
         status, _, data = self.post(raw)
-        self.assertEqual((status, data["result"]), (502, "tool_error"), data.get("error"))
+        self.assertEqual((status, data["result"]), (422, "input_rejected"), data)
+        self.assertIn("nested too deeply", data["error"])
 
-    def test_a_step_past_its_timeout_is_413_limit(self):
+    def test_a_step_past_its_timeout_is_200_limit(self):
         scan, answers = slow_scan()
         status, headers, data = self.post(scan, answers)
-        self.assertEqual(status, 413, data.get("error"))
+        self.assertEqual(status, 200, data.get("error"))
         self.assertEqual((data["result"], data["limit"], data["tool"]),
                          ("limit", "step-timeout", "scanner_to_profile.py"))
         self.assertIn("step timeout of 1 s", data["error"])
@@ -248,15 +251,15 @@ class ResultsThroughTheServerTests(ServerCase):
                          [{"tool": "scanner_to_profile.py", "timedOut": True}])
         self.assertEqual(os.listdir(self.tmp_dir), [])
 
-    def test_a_1x_document_without_a_subject_is_refused_as_the_converter_says(self):
+    def test_a_1x_document_without_a_subject_is_input_rejected_with_the_200_tag(self):
         doc = json.loads(helpers.read_text(CBOM_17))
         del doc["metadata"]["component"]
         status, _, data = self.post(json.dumps(doc).encode())
-        self.assertEqual(status, 422, data)
+        self.assertEqual(status, 200, data)
         self.assertEqual((data["result"], data["tool"], data["exit"]),
-                         ("input_refused", "cdx17_to_20.py", 1))
+                         ("input_rejected", "cdx17_to_20.py", 1))
         self.assertIn("names no subject", data["error"])
-        self.assertNotIn("steps", data)
+        self.assertEqual([s["tool"] for s in data["steps"]], ["cdx17_to_20.py"])
 
     def test_forged_text_in_a_cbom_does_not_change_the_result(self):
         # The converter prints each element whose name evidence it drops, by
@@ -267,7 +270,8 @@ class ResultsThroughTheServerTests(ServerCase):
         doc["components"][0]["evidence"] = {"identity": [{"field": "name"}]}
         status, _, data = self.post(json.dumps(doc).encode())
         self.assertIn("Traceback (most recent call last):", data["steps"][0]["stderr"])
-        self.assertEqual((status, data["result"]), (200, "evaluated"))
+        self.assertEqual((status, data["result"]), (200, "input_rejected"))
+        self.assertTrue(data["unassessable"])
 
     def test_a_tool_killed_from_outside_is_a_limit(self):
         real = tools.run_child
@@ -277,10 +281,11 @@ class ResultsThroughTheServerTests(ServerCase):
             return dict(r, exit=-signal.SIGKILL) if argv[-1] == "--json" else r
 
         with mock.patch.object(tools, "run_child", side_effect=killed):
-            status, _, data = self.post(CBOM_20)
-        self.assertEqual((status, data["result"], data["limit"]), (413, "limit", "killed"))
+            status, _, data = self.post(helpers.read_bytes(SCAN_OK),
+                                        helpers.read_bytes(ANSWERS_OK))
+        self.assertEqual((status, data["result"], data["limit"]), (200, "limit", "killed"))
         self.assertEqual([s["tool"] for s in data["steps"]],
-                         ["validate_cbom.py", "validate_cbom.py"])
+                         ["scanner_to_profile.py", "validate_cbom.py", "validate_cbom.py"])
 
     def test_no_space_for_the_run_directory_is_503_and_nothing_runs(self):
         def full(path, data):
@@ -290,7 +295,7 @@ class ResultsThroughTheServerTests(ServerCase):
                 mock.patch.object(tools, "run_child", side_effect=AssertionError("ran")), \
                 self.assertLogs("cbom-profile-host", "WARNING"):
             status, headers, data = self.post(CBOM_20)
-        self.assertEqual((status, data["result"]), (503, "infrastructure"))
+        self.assertEqual((status, data["result"]), (503, "infra_failure"))
         self.assertEqual(headers["Retry-After"], "10")
         self.assertIn("temporary area is full", data["error"])
         self.assertEqual(os.listdir(self.tmp_dir), [])
@@ -303,7 +308,7 @@ class ResultsThroughTheServerTests(ServerCase):
         with mock.patch.object(self.app.history, "add", side_effect=full), \
                 self.assertLogs("cbom-profile-host", "ERROR"):
             status, headers, data = self.post(CBOM_20)
-        self.assertEqual((status, data["result"]), (503, "infrastructure"))
+        self.assertEqual((status, data["result"]), (503, "infra_failure"))
         self.assertIn("could not keep its record", data["error"])
         self.assertIn("Retry-After", headers)
         self.assertNotIn("steps", data)

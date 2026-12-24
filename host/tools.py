@@ -77,15 +77,15 @@ REFUSALS = {CONVERT: {CONVERT_NO_SUBJECT}, SCANNER: {SCANNER_REFUSED}}
 
 # The result type of a run that reached the tools.
 EVALUATED = "evaluated"            # every step ended with one of its tool's verdicts
-INPUT_REFUSED = "input_refused"    # a converter refused the input, as it documents
+INPUT_REJECTED = "input_rejected"    # a converter refused the input, as it documents
 TOOL_ERROR = "tool_error"          # a tool ended with an uncaught exception, an
                                    # undocumented exit status or a signal
 LIMIT = "limit"                    # the step timeout, or the CPU, memory or file
                                    # size limit, stopped a tool
-INFRASTRUCTURE = "infrastructure"  # the service could not run a step: the sandbox
+INFRA_FAILURE = "infra_failure"  # the service could not run a step: the sandbox
                                    # did not start it, space ran out, or the
                                    # service was stopping
-RESULTS = (EVALUATED, INPUT_REFUSED, TOOL_ERROR, LIMIT, INFRASTRUCTURE)
+RESULTS = (EVALUATED, INPUT_REJECTED, TOOL_ERROR, LIMIT, INFRA_FAILURE)
 
 MAX_STREAM = 8 * 1024 * 1024
 CPU_SECONDS = 120
@@ -623,6 +623,43 @@ def _kill(proc):
 
 CHILDREN = _Children()
 
+_CTX = threading.local()
+
+
+class CancelGroup:
+    """Child processes a client-disconnect can stop."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.procs = set()
+        self.cancelled = False
+
+    def add(self, proc):
+        with self.lock:
+            if self.cancelled:
+                proc.kill()
+            else:
+                self.procs.add(proc)
+
+    def remove(self, proc):
+        with self.lock:
+            self.procs.discard(proc)
+
+    def cancel(self):
+        with self.lock:
+            self.cancelled = True
+            procs = list(self.procs)
+        for proc in procs:
+            _kill(proc)
+
+
+def set_cancel_group(group):
+    _CTX.group = group
+
+
+def _cancel_group():
+    return getattr(_CTX, "group", None)
+
 
 def _read_status(fd):
     """What a tool's RUN_TOOL wrote on its status pipe: (started, exception
@@ -657,6 +694,10 @@ def run_child(sandbox, argv, cwd, timeout):
     for it and the result also says, under keys that start with "_", whether
     the tool started, the type of an uncaught exception, whether that was
     running out of space, and whether a shutdown stopped it."""
+    group = _cancel_group()
+    if group is not None and group.cancelled:
+        return {"exit": None, "stdout": "", "stderr": "", "timedOut": True,
+                "truncated": False}
     status = None
     pass_fds = ()
     if STATUS_FD in argv:
@@ -675,6 +716,8 @@ def run_child(sandbox, argv, cwd, timeout):
         for fd in pass_fds:
             os.close(fd)
     mark = CHILDREN.add(proc)
+    if group is not None:
+        group.add(proc)
     try:
         try:
             out, err = proc.communicate(timeout=timeout)
@@ -684,6 +727,8 @@ def run_child(sandbox, argv, cwd, timeout):
             out, err = proc.communicate()
             code, timed_out = None, True
     finally:
+        if group is not None:
+            group.remove(proc)
         CHILDREN.remove(proc)
         if proc.poll() is None:
             _kill(proc)
@@ -828,16 +873,16 @@ def _last_line(text):
 def step_outcome(step):
     """What one step's end means: (kind, detail), kind one of "verdict",
     "refused" (the converter's documented refusal), TOOL_ERROR, LIMIT and
-    INFRASTRUCTURE. detail is a short reason, or the limit's name for LIMIT.
+    INFRA_FAILURE. detail is a short reason, or the limit's name for LIMIT.
 
     Only the exit status, the status pipe and, where a converter documents
     it, the start of its stderr are read: text a tool prints (which can
     quote the input) never turns a verdict into anything else."""
     tool = step["tool"]
     if step.get("_stopped"):
-        return INFRASTRUCTURE, "the service was stopping and stopped it"
+        return INFRA_FAILURE, "the service was stopping and stopped it"
     if step.get("_started") is False:
-        return INFRASTRUCTURE, "the sandbox could not start it"
+        return INFRA_FAILURE, "the sandbox could not start it"
     if step.get("timedOut"):
         return LIMIT, "step-timeout"
     code = step.get("exit")
@@ -852,7 +897,7 @@ def step_outcome(step):
             return LIMIT, SIGNAL_LIMITS[-code]
         return TOOL_ERROR, "it was ended by %s" % name
     if step.get("_noSpace"):
-        return INFRASTRUCTURE, "it ran out of space in its run directory"
+        return INFRA_FAILURE, "it ran out of space in its run directory"
     exception = step.get("_exception")
     if exception == "MemoryError":
         return LIMIT, "memory"
@@ -867,7 +912,7 @@ def step_outcome(step):
                 return "refused", "it refused the input"
             if stderr.startswith("cannot write output:") and (
                     "[Errno %d]" % errno.ENOSPC in stderr or "[Errno %d]" % errno.EDQUOT in stderr):
-                return INFRASTRUCTURE, "it ran out of space in its run directory"
+                return INFRA_FAILURE, "it ran out of space in its run directory"
             if _last_line(stderr) == "MemoryError":
                 return LIMIT, "memory"
             return TOOL_ERROR, "it exited %d without refusing the input" % code
@@ -893,7 +938,7 @@ class Outcome:
         if self.result == LIMIT:
             return "%s %s; the run is not counted as an evaluation" % (
                 tool, LIMIT_TEXT.get(self.limit, self.limit).format(timeout=timeout))
-        if self.result == INPUT_REFUSED:
+        if self.result == INPUT_REJECTED:
             return self.step["stderr"]
         return "%s: %s; the run is not counted as an evaluation" % (tool, self.reason)
 
@@ -902,13 +947,13 @@ def classify(steps):
     """The result type of a run, from its steps: the first step that does not
     end with one of its tool's verdicts decides it."""
     if not steps:
-        return Outcome(INFRASTRUCTURE, {"tool": "the pipeline"}, "no tool ran")
+        return Outcome(INFRA_FAILURE, {"tool": "the pipeline"}, "no tool ran")
     for s in steps:
         kind, detail = step_outcome(s)
         if kind == "verdict":
             continue
         if kind == "refused":
-            return Outcome(INPUT_REFUSED, s, detail)
+            return Outcome(INPUT_REJECTED, s, detail)
         if kind == LIMIT:
             return Outcome(LIMIT, s, LIMIT_TEXT.get(detail, detail), limit=detail)
         return Outcome(kind, s, detail)

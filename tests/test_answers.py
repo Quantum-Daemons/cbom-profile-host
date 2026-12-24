@@ -199,7 +199,7 @@ class AnswersEndToEndTests(ServerCase):
         self.assertEqual((data["tool"], data["exit"]), ("scanner_to_profile.py", 2))
         self.assertEqual(set(data), {"error", "tool", "exit", "sha256", "answersSha256", "date",
                                      "toolCommit", "history", "result", "requestId"})
-        self.assertEqual(data["result"], "input_refused")
+        self.assertEqual(data["result"], "input_rejected")
         # Only the converter ran; the history keeps the line and nothing else.
         self.assertEqual(len(self.listings), 1)
         self.assertNothingLeft()
