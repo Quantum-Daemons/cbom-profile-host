@@ -168,21 +168,24 @@ for (const w of [320, 375, 1280]) {
   await shot(`02-app-${w}`);
 }
 
-// 3. A run with each fixture, and one with answers.
-const fixtureRuns = [[join(fixtures, "tls-lab-x25519.cdx-1.7.json"), null, ["cdx17_to_20.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]],
-                     [join(fixtures, "pki-lab-mldsa44.cdx-2.0.json"), null, ["validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]],
-                     [join(scannerFixtures, "source-scan-1.6.cdx.json"), join(scannerFixtures, "answers-complete.json"),
+// 3. A run with each fixture, and one with answers. The first two declare no
+// interface, so the page must say that they were not assessed.
+const notAssessed = "Result: input_rejected.";
+const fixtureRuns = [[join(fixtures, "tls-lab-x25519.cdx-1.7.json"), null, notAssessed, ["cdx17_to_20.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]],
+                     [join(fixtures, "pki-lab-mldsa44.cdx-2.0.json"), null, notAssessed, ["validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]],
+                     [join(scannerFixtures, "source-scan-1.6.cdx.json"), join(scannerFixtures, "answers-complete.json"), "Done",
                       ["scanner_to_profile.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]]];
 let n = 0;
-for (const [path, answersPath, tools] of fixtureRuns) {
+for (const [path, answersPath, starts, tools] of fixtureRuns) {
   const file = path.split("/").pop() + (answersPath ? " with " + answersPath.split("/").pop() : "");
   n += 1;
   await viewport(1280);
   await setFile("#cbom-file", path);
   await setFile("#answers-file", answersPath);
   await js(`document.getElementById("run-form").requestSubmit()`);
-  const done = await waitFor(`document.getElementById("run-status").textContent.startsWith("Done")`, 120000);
-  check(`a run with ${file} shows the report`, done, await js(`document.getElementById("run-status").textContent + " " + document.getElementById("run-error").textContent`));
+  const done = await waitFor(`document.getElementById("run-status").textContent.startsWith(${JSON.stringify(starts)})`, 120000);
+  const warned = await js(`!document.getElementById("report-warning").hidden`);
+  check(`a run with ${file} shows the report`, done && warned === (starts === notAssessed), await js(`document.getElementById("run-status").textContent + " " + document.getElementById("run-error").textContent`));
   const steps = await js(`[...document.querySelectorAll("#report-steps .step h3")].map(h => h.textContent)`);
   check(`the report has one section per tool (${file})`, JSON.stringify(steps) === JSON.stringify(tools.map((t, i) => (i + 1) + ". " + t)), steps.join(", "));
   const parts = await js(`[...document.querySelectorAll("#report-steps .step")].map(a => ({

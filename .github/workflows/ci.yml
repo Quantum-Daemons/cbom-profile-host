@@ -26,6 +26,10 @@ jobs:
         run: |
           python3 --version
           python3 -m unittest discover -s tests -v
+      - name: The page in headless Chrome
+        run: |
+          node --version
+          sh tests/browser/run.sh "$RUNNER_TEMP/shots"
 
   gitleaks:
     runs-on: ubuntu-24.04
