@@ -212,6 +212,34 @@ for (const [path, answersPath, starts, tools] of fixtureRuns) {
   }
 }
 
+// The answers file the page starts from a CBOM: refused as it is, evaluated once its blanks are filled.
+await js(`document.getElementById("cbom-file").value = ""`);
+await js(`document.getElementById("answers-start").click()`);
+check("starting an answers file asks for the CBOM first",
+      await js(`document.getElementById("answers-status").textContent`) === "Choose the CBOM first.");
+await setFile("#cbom-file", join(scannerFixtures, "source-scan-1.6.cdx.json"));
+await js(`URL.createObjectURL = ((make) => (blob) => { window.started = blob; return make.call(URL, blob); })(URL.createObjectURL)`);
+await js(`document.getElementById("answers-start").click()`);
+await waitFor(`window.started`);
+const started = JSON.parse(await js(`window.started.text()`));
+check("it has an interface for each protocol of the CBOM, its blanks empty, and says nothing was sent",
+      started.interfaces.length > 0 && started.interfaces.every((i) => i.interfaceType === "") &&
+      (await js(`document.getElementById("answers-status").textContent`)).includes("nothing was sent"), JSON.stringify(started.interfaces));
+const evaluate = (answers) => js(`(async () => { const b = (t) => btoa(unescape(encodeURIComponent(t)));
+  const cbom = await document.getElementById("cbom-file").files[0].text();
+  const r = await api("POST", "/api/evaluate", { cbom: b(cbom), answers: b(${JSON.stringify(JSON.stringify(answers))}) });
+  return { status: r.status, result: r.data.result, error: r.data.error }; })()`);
+const asIs = await evaluate(started);
+check("the tool refuses it with its blanks left", asIs.status === 422 && asIs.error.startsWith("INPUT:"), JSON.stringify(asIs));
+started.producer.name = "Example Org";
+started.lifecycleStage = "implemented";
+started.coverage = "partial";
+if (started.subject) started.subject.name = "Example";
+for (const i of started.interfaces) Object.assign(i, { name: i.name || "listener", interfaceType: "service", endpointRoles: { client: "a", server: "b" } });
+const filled = await evaluate(started);
+check("the tools evaluate it with its blanks filled", filled.status === 200 && filled.result === "evaluated", JSON.stringify(filled));
+n += 2;
+
 // An answers file the converter refuses: its message, as it printed it, and a
 // history line.
 await viewport(1280);
