@@ -32,6 +32,37 @@ function kv(dl, key, value) {
   dl.append(el("dt", key), dd);
 }
 
+// The start of an answers file for a CBOM: an interface for each protocol it lists, or one to name when it lists none.
+// What only the producer knows is left "", which scanner_to_profile.py refuses, so a blank is never read as an answer.
+function answersSkeleton(cbom, now) {
+  const crypto = [];
+  (function walk(items) {
+    for (const c of Array.isArray(items) ? items : []) {
+      if (!c || typeof c !== "object") continue;
+      if (c.type === "cryptographic-asset") crypto.push(c);
+      walk(c.components);
+    }
+  })(cbom.components);
+  const kind = (c) => (c.cryptoProperties || {}).assetType;
+  const named = (c) => c["bom-ref"] ? { "bom-ref": c["bom-ref"] } : c.name;
+  const blank = { interfaceType: "", endpointRoles: { client: "", server: "" }, uses: [] };
+  const protocols = crypto.filter((c) => kind(c) === "protocol");
+  const answers = {
+    $comment: "Fill in every \"\" and delete what does not apply. interfaceType: management, service, interconnect, " +
+      "peer or storage. lifecycleStage: intended, implemented, configured or observed. coverage: all, all-external or " +
+      "partial. uses: which of these algorithms the interface uses: " +
+      JSON.stringify(crypto.filter((c) => kind(c) === "algorithm").map(named)),
+    producer: { name: "", timestamp: now },
+    lifecycleStage: "",
+    coverage: "",
+    interfaces: protocols.length
+      ? protocols.map((c, i) => ({ "bom-ref": "interface-" + (i + 1), name: c.name, scannerElement: named(c), ...blank }))
+      : [{ "bom-ref": "interface-1", name: "", ...blank }],
+  };
+  if (!((cbom.metadata || {}).component || {}).name) answers.subject = { type: "product", componentType: "application", name: "" };
+  return answers;
+}
+
 async function api(method, path, body) {
   const opts = { method, credentials: "same-origin", headers: {} };
   if (body !== undefined) {
@@ -299,6 +330,22 @@ document.addEventListener("DOMContentLoaded", () => {
     closeConfirm();
     show("login");
     byId("login-name").focus();
+  });
+
+  byId("answers-start").addEventListener("click", async () => {
+    const status = byId("answers-status");
+    const file = byId("cbom-file").files[0];
+    if (!file) { status.textContent = "Choose the CBOM first."; return; }
+    let answers;
+    try { answers = answersSkeleton(JSON.parse(await file.text()), new Date().toISOString()); }
+    catch (_e) { status.textContent = "This file is not a CycloneDX JSON document."; return; }
+    const link = el("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(answers, null, 2) + "\n"], { type: "application/json" }));
+    link.download = "answers.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    status.textContent = "Made in this browser; nothing was sent. answers.json has " + answers.interfaces.length +
+      " interface(s). Fill in the blanks, then choose it above: the tool refuses a file with blanks left.";
   });
 
   byId("run-form").addEventListener("submit", async (ev) => {

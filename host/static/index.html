@@ -92,6 +92,10 @@
         <p id="answers-note" class="hint"></p>
         <input id="answers-file" name="answers" type="file" accept=".json,application/json"
                aria-describedby="answers-note">
+        <p class="hint">A CBOM from a scanner usually declares no interfaces, and without them the
+          profiles have nothing to assess.</p>
+        <div><button id="answers-start" type="button" class="secondary">Start an answers file from the CBOM</button></div>
+        <p id="answers-status" class="hint" role="status"></p>
       </div>
       <div><button id="run-button" type="submit" class="primary">Run the tools</button></div>
     </form>
