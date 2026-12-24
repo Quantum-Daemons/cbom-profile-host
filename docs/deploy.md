@@ -22,9 +22,8 @@ from the pinned pkic/cbom commit, `docs/methodology/*.py`, `*.json` and
 the CycloneDX 2.0 schema that `scanner_to_profile.py` reads (Apache-2.0, with
 its licence).
 
-The pinned commit is `c552843f94318c4e5d74be8eb164265c5668e19a` (pkic/cbom
-`main`, 13 December 2026: pkic/cbom#126, the first with
-`scanner_to_profile.py`). The service refuses to start if any of the tools it
+The pinned commit is `096571c540ae1472cfda90c60c6633d017862f11` (pkic/cbom
+`main`, 24 December 2026). The service refuses to start if any of the tools it
 runs, or the schema files, are missing.
 
 ## What a run does
