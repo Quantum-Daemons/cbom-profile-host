@@ -44,9 +44,9 @@ class ReadyTests(ServerCase):
     def test_ready_with_the_real_sandbox(self):
         status, headers, data = self.ready()
         self.assertEqual(status, 200, data)
-        self.assertEqual(data, {"ready": True, "checks": {"sandbox": True, "data": True,
-                                                          "tmp": True, "files": True,
-                                                          "stopping": True}})
+        self.assertEqual(data, {"status": "ready", "ready": True,
+                                "checks": {"sandbox": True, "data": True, "tmp": True,
+                                           "files": True, "stopping": True}})
         self.assertIn("Cache-Control", headers)
         # No session needed, and nothing about the machine in the answer.
         self.assertNotIn(self.root, str(data))
@@ -80,7 +80,7 @@ class ReadyTests(ServerCase):
             status, _, data = self.request("POST", "/api/evaluate",
                                            {"cbom": b64(helpers.CBOM_20), "answers": None},
                                            cookie=cookie)
-        self.assertEqual((status, data["result"]), (503, "infrastructure"))
+        self.assertEqual((status, data["result"]), (503, "infra_failure"))
         self.assertIn("sandbox", data["error"])
         self.assertEqual(self.request("GET", "/healthz")[0], 200)
 

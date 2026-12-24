@@ -6,12 +6,12 @@ string is taken without its quotes). Within CBOM_HOST_IDEMPOTENCY_HOURS of
 the first request with that key from the same account:
 
 - while the first is still running, a second gets 409 and Retry-After;
-- once it has finished with a final result (evaluated, input_refused,
+- once it has finished with a final result (evaluated, input_rejected,
   tool_error or limit), a second with the same upload gets the first one's
   summary and status, and runs nothing: it is counted once;
 - a second with a different upload gets 422.
 
-An infrastructure result is not final: the same key may be sent again and
+An infra_failure result is not final: the same key may be sent again and
 then runs. Keys are per account: two accounts may use the same key.
 
 One file per account, <data dir>/idempotency/<name>.json, holds the keys of
@@ -33,7 +33,7 @@ from .ledger import iso, parse_iso, utc_now
 from .users import NAME_RE
 
 KEY_RE = re.compile(r"^[\x21\x23-\x5b\x5d-\x7e]{1,128}$")
-FINAL = ("evaluated", "input_refused", "tool_error", "limit")
+FINAL = ("evaluated", "input_rejected", "tool_error", "limit")
 KEPT = {"key", "request", "at", "status", "result", "sha256", "answersSha256", "history"}
 FINDINGS = ("sha256", "answersSha256", "history")
 
@@ -145,3 +145,27 @@ class Idempotency:
                     name = fname[:-5]
                     if NAME_RE.match(name):
                         self._write(name, self._read(name))
+
+
+class RecentEvaluations:
+    """The same CBOM, answers and tool commit within the window is charged
+    once (memory only)."""
+
+    def __init__(self, clock=utc_now):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.window = datetime.timedelta(hours=24)
+        self.seen = {}
+
+    def duplicate(self, account, fingerprint):
+        now = self.clock()
+        with self.lock:
+            key = (account, fingerprint)
+            when = self.seen.get(key)
+            if when is not None and now - when < self.window:
+                return True
+            return False
+
+    def remember(self, account, fingerprint):
+        with self.lock:
+            self.seen[(account, fingerprint)] = self.clock()

@@ -1,0 +1,67 @@
+# Verification: the G-fail table and the other gates
+
+`tests/test_g_fail.py` runs the 27 numbered cases from the paid-readiness
+small-test table as one sequential gate (`GFailCase::test_1_to_27_sequentially`),
+in order, and at the end checks that a marker string never appears in `/data`
+or in the log. Each case below names what the gate asserts: HTTP status,
+`result` tag, phrase, and that credits/history/ledger are not charged where
+the run must not count. The unit suite also runs the rest of the gates:
+`tests/test_stage.py`, `tests/test_billing.py`, `tests/test_readiness.py`,
+`tests/test_shutdown.py`, `tests/test_webhook.py`, `tests/test_admission.py`.
+
+| # | Case | Gate expectation |
+|---|---|---|
+| 1 | CBOM 5 MiB + 1 byte | 413, `result` `limit`, error "larger than 5242880 bytes"; no credit, history or ledger row |
+| 2 | CBOM exactly 5 MiB | 200 `evaluated`; one credit used, one history entry and one ledger row |
+| 3 | Answers 256 KiB + 1 byte | 413, `limit`, error "larger than 262144 bytes"; unchanged |
+| 4 | Content-Length 999,999,999 | 413 before reading the body, `limit`, "the request is larger than" |
+| 5 | Chunked, no Content-Length | 411, `limit`, "a Content-Length is required" |
+| 6 | `text/plain` | 415, `input_rejected`, "send application/json"; unchanged |
+| 7 | Request not JSON | 400, `input_rejected`, "the request is not JSON" |
+| 8 | CBOM not base64 | 400, `input_rejected`, "not base64" |
+| 9 | Not UTF-8 JSON / array | 422, `input_rejected`, "not a JSON file" or "not a JSON object" |
+| 10 | Not CycloneDX / specVersion 1.5 | 422, `input_rejected`, the CycloneDX or specVersion message |
+| 11 | Answers key twice / NaN | 422, `input_rejected`, "appears twice" / "NaN"; unchanged |
+| 12 | Nesting 100,000 | 422, `input_rejected`, "nested too deeply"; unchanged |
+| 13 | Nesting 5,000 | 422, `input_rejected`, "nested too deeply"; unchanged |
+| 14 | Wrong shape (metadata array, inventories number) | 422, `input_rejected`, "metadata must be a JSON object" / "inventories must be a JSON array" |
+| 15 | 1.6 without a subject | 200, `input_rejected`, converter message "names no subject", tool `cdx17_to_20.py`, exit 1; no charge |
+| 16 | Scanner refuses answers | 422, `input_rejected`, `INPUT:` message unchanged, tool `scanner_to_profile.py`, exit 2; no charge |
+| 17 | Step timeout | 200, `limit`, "step timeout of 60 s"; history step has `timedOut` and no `exit`; no charge |
+| 18 | Same account second request; another account waits | Second gets 429 `limit`; other gets 503 `limit` "no run slot was free"; `/healthz` stays 200; later request is 200 |
+| 19 | Client disconnects mid-run | 503, `limit`, `abandoned: true`; tools stopped; no credit, history or ledger row; `/tmp` empty |
+| 20 | `/tmp` full inside a tool | 503, `infra_failure`, "storage is full"; unchanged |
+| 21 | `/data` full after a run | 503, `infra_failure`, "could not keep its record"; credit returned; ledger row `infra_failure` with `charge: null` |
+| 22 | Landlock layer missing | `/readyz` 503 `status` "not ready" reason sandbox; `/healthz` 200; evaluate 503 `infra_failure` |
+| 23 | unshare layer missing | same as 22 (the image check `tests/image/unconfined.sh` covers both seccomp variants) |
+| 24 | SIGTERM mid-run | running tool stopped; 503 `infra_failure` "service was stopping" with `Retry-After`; not charged; `/tmp` empty |
+| 25 | SIGKILL leftovers at start-up | stale `run-`/`probe-` directories removed; nothing counted; API token survives in a fresh app |
+| 26 | Tool killed with SIGKILL | 200, `limit`, `limit` "killed", error mentions SIGKILL; no charge |
+| 27 | 8 parallel runs on 64 MiB tmpfs | `_check_tmpfs_startup` raises `SystemExit`, "parallel runs need"; no ledger change |
+| 28 | Marker scan | the marker is absent from every file in `/data` and from the captured log |
+
+## Other gates the spec names
+
+| Gate | Where the proof is |
+|---|---|
+| G-cap | 2 vCPU / 2 GiB image run with the concurrent 1, 4 and 16 corpus (manual gate, recorded separately); unit fairness in `tests/test_admission.py` |
+| G-ready | `tests/image/unconfined.sh` (no seccomp, alive but not ready) and the image check with seccomp variants; low space and sandbox tests in `tests/test_readiness.py` |
+| G-meter | `tests/test_stage.py` (`AccountAndLedgerTests`, `AbandonAndFullTests`) and `tests/test_billing.py` (idempotency, duplicate, ledger without SHA/body) |
+| G-webhook | `tests/test_webhook.py` with a test secret: wrong signature changes nothing, duplicate ids, out-of-order states, 200/202 |
+| G-screen | `tests/test_stage.py` (`LegalAndScreeningTests`): foreign account refused without a screening record; listed/WMD denied |
+| G-restart | `tests/test_shutdown.py` (`SigtermTests` real process) and `tests/test_stage.py` token-survives-restart |
+| G-backup | `tests/test_stage.py` (`BackupTests`): restore into a new directory matches users, history and ledger |
+| G-fail | `tests/test_g_fail.py` above |
+
+Commands:
+
+```sh
+CBOM_HOST_TEST_REQUIRE_SANDBOX=1 python3 -m unittest discover -s tests -v
+tests/image/check.sh cbom-profile-host <seccomp profile>
+tests/browser/run.sh /tmp/shots
+python3 -m host.backup backup <data_dir> <archive.tar.gz>
+```
+
+Billing stays off (`CBOM_HOST_BILLING=0`). The FastSpring receiver is tested
+with a synthetic secret; no real secret or URL is kept in the repository or
+the image.

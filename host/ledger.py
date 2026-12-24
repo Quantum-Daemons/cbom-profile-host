@@ -105,6 +105,25 @@ class Ledger:
         except FileNotFoundError:
             return []
 
+    def list(self, account):
+        """This account's evaluation rows, oldest first, across months."""
+        out = []
+        for month in self.months():
+            out += [dict(line) for line in self.lines(month)
+                    if line.get("kind") == "evaluation" and line.get("account") == account]
+        return out
+
+    def daily(self, account):
+        days = {}
+        for line in self.list(account):
+            day = line.get("at", "")[:10]
+            if day:
+                days[day] = days.get(day, 0) + 1
+        return [{"date": d, "rows": days[d]} for d in sorted(days)]
+
+    def charged_total(self, account):
+        return sum(1 for line in self.list(account) if line.get("charge"))
+
     def purge(self, now=None):
         """Remove the files of months that ended more than retention_days ago.
         Returns the months removed."""

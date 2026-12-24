@@ -66,7 +66,7 @@ class BillingCase(ServerCase):
 class LedgerTests(BillingCase):
     def test_no_plan_and_no_credits_is_402_and_nothing_runs(self):
         status, _, data = self.post()
-        self.assertEqual((status, data["result"]), (402, "rejected"), data)
+        self.assertEqual((status, data["result"]), (402, "input_rejected"), data)
         self.assertEqual(data["balance"]["available"], 0)
         self.assertEqual(self.pipeline.call_count, 0)
         self.assertEqual(self.ledger_lines(), [])
@@ -106,11 +106,11 @@ class LedgerTests(BillingCase):
     def test_runs_that_are_not_evaluations_are_recorded_and_not_charged(self):
         self.app.accounts.grant(NAME, 1)
         cases = [
-            (dict(self.steps[0], exit=1, _exception="TypeError"), 502, "tool_error"),
-            (dict(self.steps[0], exit=None, timedOut=True), 413, "limit"),
-            (dict(self.steps[0], exit=125, _started=False), 503, "infrastructure"),
+            (dict(self.steps[0], exit=1, _exception="TypeError"), 200, "tool_error"),
+            (dict(self.steps[0], exit=None, timedOut=True), 200, "limit"),
+            (dict(self.steps[0], exit=125, _started=False), 200, "infra_failure"),
             (dict(self.steps[0], tool=tools.SCANNER, exit=2, stderr="INPUT: no\n"), 422,
-             "input_refused"),
+             "input_rejected"),
         ]
         for bad, status_want, result in cases:
             with self.subTest(result=result):
@@ -121,7 +121,7 @@ class LedgerTests(BillingCase):
                 self.assertEqual(data["balance"]["available"], 1)
         lines = [l for l in self.ledger_lines() if l["kind"] == "evaluation"]
         self.assertEqual([l["result"] for l in lines],
-                         ["tool_error", "limit", "infrastructure", "input_refused"])
+                         ["tool_error", "limit", "infra_failure", "input_rejected"])
         self.assertTrue(all(l["charge"] is None for l in lines))
 
     def test_with_billing_on_a_run_not_counted_returns_only_the_failing_step(self):
@@ -129,7 +129,7 @@ class LedgerTests(BillingCase):
         self.steps = [dict(self.steps[0], stdout="the validator's report"),
                       dict(self.steps[1], exit=1, _exception="KeyError", stderr="Traceback ...")]
         status, _, data = self.post()
-        self.assertEqual(status, 502)
+        self.assertEqual(status, 200)
         first, failing = data["steps"]
         self.assertTrue(first["outputWithheld"])
         self.assertNotIn("stdout", first)
@@ -142,11 +142,16 @@ class LedgerTests(BillingCase):
         acc.grant(NAME, 1, months=6)
         acc.grant(NAME, 1, months=1)
         soon = acc.read()["accounts"][NAME]["credits"][1]["id"]
-        charges = [self.post()[2]["charge"] for _ in range(4)]
+        def unique(n):
+            doc = json.loads(helpers.read_text(CBOM_20))
+            doc["metadata"]["variant"] = n
+            return self.post(json.dumps(doc).encode())
+
+        charges = [unique(i)[2]["charge"] for i in range(4)]
         self.assertEqual([c["from"] for c in charges], ["allowance", "allowance", "credits",
                                                         "credits"])
         self.assertEqual(charges[2]["grant"], soon)
-        status, _, data = self.post()
+        status, _, data = unique(4)
         self.assertEqual(status, 402)
 
     def test_expired_credits_are_not_used(self):
@@ -168,10 +173,14 @@ class LedgerTests(BillingCase):
         # 2026-12-31 16:00 UTC is already January at +09:00.
         wall = Wall(datetime.datetime(2026, 12, 31, 14, tzinfo=UTC))
         acc.clock = self.app.ledger.clock = wall
-        self.assertEqual(self.post()[2]["charge"], {"from": "allowance", "month": "2026-12"})
-        self.assertEqual(self.post()[0], 402)
+        def unique(n):
+            doc = json.loads(helpers.read_text(CBOM_20))
+            doc["metadata"]["variant"] = n
+            return self.post(json.dumps(doc).encode())
+        self.assertEqual(unique(0)[2]["charge"], {"from": "allowance", "month": "2026-12"})
+        self.assertEqual(unique(1)[0], 402)
         wall.now = datetime.datetime(2026, 12, 31, 16, tzinfo=UTC)
-        self.assertEqual(self.post()[2]["charge"], {"from": "allowance", "month": "2027-01"})
+        self.assertEqual(unique(2)[2]["charge"], {"from": "allowance", "month": "2027-01"})
 
     def test_parallel_runs_cannot_use_more_than_is_left(self):
         self.app.accounts.grant(NAME, 1)
@@ -203,7 +212,7 @@ class LedgerTests(BillingCase):
         with mock.patch.object(self.app.ledger, "append", side_effect=OSError(28, "full")), \
                 self.assertLogs("cbom-profile-host", "ERROR"):
             status, _, data = self.post()
-        self.assertEqual((status, data["result"]), (503, "infrastructure"))
+        self.assertEqual((status, data["result"]), (503, "infra_failure"))
         self.assertEqual(self.app.accounts.balance(NAME)["available"], 1)
 
     def test_the_ledger_keeps_months_for_the_retention_period(self):
@@ -226,7 +235,7 @@ class LedgerTests(BillingCase):
 class BillingOffTests(ServerCase):
     sandbox_factory = staticmethod(lambda: helpers.FakeSandbox())
 
-    def test_off_by_default_nothing_is_charged_and_no_ledger_is_kept(self):
+    def test_off_by_default_credits_and_ledger_are_kept_without_paid_billing(self):
         self.assertFalse(self.cfg.billing)
         cookie = self.login()
         with mock.patch.object(tools, "run_pipeline", return_value=helpers.verdict_steps()):
@@ -234,9 +243,10 @@ class BillingOffTests(ServerCase):
                                            {"cbom": b64(CBOM_20), "answers": None}, cookie=cookie)
         self.assertEqual((status, data["result"]), (200, "evaluated"))
         self.assertNotIn("charge", data)
-        self.assertFalse(os.path.exists(os.path.join(self.cfg.data_dir, "ledger")))
+        self.assertTrue(os.path.exists(os.path.join(self.cfg.data_dir, "ledger")))
         status, _, data = self.request("GET", "/api/status", cookie=cookie)
-        self.assertEqual(data["billing"], {"enabled": False})
+        self.assertEqual(data["billing"]["enabled"], False)
+        self.assertEqual(data["account"]["creditsRemaining"], self.cfg.beta_credits - 1)
 
 
 class IdempotencyTests(BillingCase):
@@ -262,7 +272,7 @@ class IdempotencyTests(BillingCase):
     def test_the_same_key_for_another_upload_is_422(self):
         self.assertEqual(self.post(key="k1")[0], 200)
         status, _, data = self.post(CBOM_17, key="k1")
-        self.assertEqual((status, data["result"]), (422, "rejected"))
+        self.assertEqual((status, data["result"]), (422, "input_rejected"))
         self.assertIn("different upload", data["error"])
         self.assertEqual(self.pipeline.call_count, 1)
 
@@ -289,13 +299,13 @@ class IdempotencyTests(BillingCase):
         status, headers, data = self.post(key="k")
         go.set()
         t.join(10)
-        self.assertEqual((status, data["result"]), (409, "busy"))
+        self.assertEqual((status, data["result"]), (409, "limit"))
         self.assertIn("Retry-After", headers)
         self.assertEqual(out["r"][0], 200)
 
     def test_an_infrastructure_result_may_be_sent_again(self):
         self.steps = [dict(self.steps[0], exit=125, _started=False)]
-        self.assertEqual(self.post(key="k")[0], 503)
+        self.assertEqual(self.post(key="k")[0], 200)
         self.steps = helpers.verdict_steps()
         status, _, data = self.post(key="k")
         self.assertEqual((status, data["result"]), (200, "evaluated"))
@@ -303,9 +313,9 @@ class IdempotencyTests(BillingCase):
 
     def test_a_failure_is_replayed_too_and_not_charged(self):
         self.steps = [dict(self.steps[0], exit=1, _exception="TypeError")]
-        self.assertEqual(self.post(key="k")[0], 502)
+        self.assertEqual(self.post(key="k")[0], 200)
         status, _, data = self.post(key="k")
-        self.assertEqual((status, data["result"], data["replayed"]), (502, "tool_error", True))
+        self.assertEqual((status, data["result"], data["replayed"]), (200, "tool_error", True))
         self.assertIn("output is not kept", data["error"])
         self.assertEqual(self.pipeline.call_count, 1)
 
@@ -332,7 +342,7 @@ class IdempotencyTests(BillingCase):
         for key in ("", "two words", 'a"b', "x" * 129, "é"):
             with self.subTest(key=key):
                 status, _, data = self.post(key=key)
-                self.assertEqual((status, data["result"]), (400, "rejected"))
+                self.assertEqual((status, data["result"]), (400, "input_rejected"))
         status, _, data = self.post(key="sha-" + sha(CBOM_20).upper())
         self.assertEqual(status, 400)
         self.assertIn("SHA-256", data["error"])

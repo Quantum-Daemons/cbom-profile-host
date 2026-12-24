@@ -18,16 +18,18 @@ for GET /api/status, POST /api/evaluate and GET /api/history.
 A run's answer carries its result type (host.tools.RESULTS) and a request id:
 
     200  evaluated        the tools' steps, as they printed them
-    422  input_refused    a converter refused the input: its message as printed
-    502  tool_error       a tool ended with an uncaught exception, an
+    422  input_rejected   the scanner refused the input: its message as printed
+    200  input_rejected   a converter refused the input, or no interfaces listed
+    200  tool_error       a tool ended with an uncaught exception, an
                           undocumented exit status or a signal
-    413  limit            the step timeout or a resource limit stopped a tool
-    503  infrastructure   the service could not run or record it (Retry-After)
+    200  limit            the step timeout or a resource limit stopped a tool
+    200  infra_failure    the sandbox could not start a tool or space ran out
+    503  infra_failure    the service was stopping/storage full/record not kept
 
 and a request refused before any tool runs gets 400, 402 (no evaluations
-left, with billing on), 409 (the same Idempotency-Key is running), 411, 413,
-415, 422 (result "rejected"), or 429 and 503 with Retry-After (result
-"busy", or "infrastructure" when the service is not ready).
+left), 409 (the same Idempotency-Key is running), 411, 413, 415, 422 (result
+"input_rejected"), or 429 and 503 with Retry-After (result "limit", or
+"infra_failure" when the service is not ready).
 
 The server makes no outbound connection: nothing here opens a socket other
 than the listening one.
@@ -40,7 +42,11 @@ import http.cookies
 import json
 import logging
 import os
+import select
 import secrets
+import shutil
+import socket
+import tempfile
 import sys
 import threading
 import time
@@ -49,10 +55,11 @@ import traceback
 from . import accounts as accounts_mod
 from . import config as config_mod
 from . import history as history_mod
-from . import httpd, idempotency, tools, users
+from . import httpd, idempotency, products as products_mod, tools, users
+from . import legal as legal_mod
 from .ledger import Ledger, iso, utc_now
 from .readiness import Readiness
-from .runs import Refused, RunQueue
+from .runs import RateLimiter, Refused, RunQueue
 from .sessions import Sessions, Throttle
 
 log = logging.getLogger("cbom-profile-host")
@@ -80,9 +87,11 @@ STATUS_TEXT = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 402: "Payment
                429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway",
                503: "Service Unavailable"}
 # The status of a run's answer, by its result type.
-RESULT_STATUS = {tools.EVALUATED: 200, tools.INPUT_REFUSED: 422, tools.TOOL_ERROR: 502,
-                 tools.LIMIT: 413, tools.INFRASTRUCTURE: 503}
-TOKEN_ROUTES = {("GET", "/api/status"), ("POST", "/api/evaluate"), ("GET", "/api/history")}
+RESULT_STATUS = {tools.EVALUATED: 200, tools.INPUT_REJECTED: 422, tools.TOOL_ERROR: 200,
+                 tools.LIMIT: 200, tools.INFRA_FAILURE: 200}
+TOKEN_ROUTES = {("GET", "/api/status"), ("POST", "/api/evaluate"), ("GET", "/api/history"),
+                ("GET", "/api/history/daily"), ("GET", "/api/history/export"),
+                ("GET", "/api/account"), ("GET", "/api/ledger"), ("GET", "/api/products")}
 
 
 class HTTPError(Exception):
@@ -105,6 +114,96 @@ def _sha256(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def _max_depth(doc, limit):
+    """True when nesting of lists/objects exceeds limit (iterative)."""
+    stack = [(doc, 1)]
+    while stack:
+        obj, depth = stack.pop()
+        if depth > limit:
+            return True
+        if isinstance(obj, dict):
+            stack.extend((v, depth + 1) for v in obj.values())
+        elif isinstance(obj, list):
+            stack.extend((v, depth + 1) for v in obj)
+    return False
+
+
+def _validate_cbom_shape(doc):
+    def fail(what, want):
+        raise HTTPError(422, "the CBOM's %s must be %s" % (what, want), "input_rejected")
+    if "metadata" in doc and not isinstance(doc["metadata"], dict):
+        fail("metadata", "a JSON object")
+    if isinstance(doc.get("metadata"), dict) and "component" in doc["metadata"] \
+            and not isinstance(doc["metadata"]["component"], dict):
+        fail("metadata.component", "a JSON object")
+    for key in ("components", "services", "dependencies", "compositions",
+                "externalReferences", "properties", "annotations", "declarations",
+                "definitions"):
+        if key in doc:
+            value = doc[key]
+            if not isinstance(value, list):
+                fail(key, "a JSON array")
+            for item in value:
+                if not isinstance(item, dict):
+                    fail(key, "a JSON array of objects")
+    if "inventories" in doc:
+        inv = doc["inventories"]
+        if not isinstance(inv, list):
+            fail("inventories", "a JSON array")
+        for item in inv:
+            if not isinstance(item, dict):
+                fail("inventories", "a JSON array of objects")
+            for key in ("components", "services"):
+                if key in item and not isinstance(item[key], list):
+                    fail("inventories[].%s" % key, "a JSON array")
+
+
+def _no_interfaces(steps):
+    for step in steps:
+        if step.get("tool") == tools.VALIDATE and "--json" in step.get("args", []):
+            try:
+                report = json.loads(step.get("stdout", "")).get("report")
+            except (ValueError, TypeError, AttributeError):
+                continue
+            if isinstance(report, dict) and isinstance(report.get("interfaces"), list) \
+                    and len(report["interfaces"]) == 0:
+                return True
+    return False
+
+
+def _check_tmpfs_startup(cfg):
+    root = cfg.tmp_dir or tempfile.gettempdir()
+    try:
+        st = os.statvfs(root)
+    except OSError as exc:
+        raise SystemExit("the temporary area cannot be read (%s)" % exc.strerror)
+    total = st.f_blocks * st.f_frsize
+    need = cfg.tmp_bytes_per_run * cfg.max_parallel_runs + cfg.tmpfs_margin_bytes
+    if total < need:
+        raise SystemExit("the temporary area holds %d bytes; %d parallel runs need %d bytes "
+                         "(tmpfs: at least about 12 MiB per run plus the margin)"
+                         % (total, cfg.max_parallel_runs, need))
+    for name in os.listdir(root):
+        if name.startswith(("run-", "probe-")):
+            path = os.path.join(root, name)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+
+
+def _client_gone(environ):
+    conn = environ.get("cph.client")
+    if conn is None:
+        return environ.get("cph.gone", False)
+    try:
+        readable = select.select([conn], [], [], 0)[0]
+        if not readable:
+            return False
+        peek = conn.recv(1, socket.MSG_PEEK)
+        return peek == b""
+    except (OSError, ValueError):
+        return True
+
+
 class Auth:
     def __init__(self, name, via, token_id=None):
         self.name = name
@@ -119,6 +218,7 @@ class Auth:
 class App:
     def __init__(self, cfg, toolset, sandbox, clock=time.monotonic, wall=utc_now):
         self.cfg = cfg
+        _check_tmpfs_startup(cfg)
         self.toolset = toolset
         self.sandbox = sandbox
         self.sessions = Sessions(cfg.session_idle_seconds, cfg.session_max_seconds, clock)
@@ -131,7 +231,14 @@ class App:
         self.idempotency = idempotency.Idempotency(cfg.data_dir, cfg.idempotency_hours, wall)
         self.ledger = Ledger(cfg.data_dir, cfg.ledger_retention_days, wall)
         self.accounts = accounts_mod.Accounts(cfg.data_dir, self.ledger, cfg.users_file,
-                                              cfg.billing_utc_offset, wall)
+                                              cfg.billing_utc_offset, wall,
+                                              beta_credits=cfg.beta_credits,
+                                              retention_days=cfg.retention_days,
+                                              billing=cfg.billing)
+        self.history.retention_getter = self.accounts.retention_map
+        self.products = products_mod.Products(cfg.data_dir)
+        self.rate = RateLimiter(cfg.account_rate_per_minute, clock)
+        self.recent = idempotency.RecentEvaluations(wall)
         self.readiness = Readiness(self, clock)
         self.wall = wall
         self.stop_event = threading.Event()   # set to shut down (SIGTERM)
@@ -143,6 +250,10 @@ class App:
         for path, (fname, ctype) in PAGES.items():
             with open(os.path.join(STATIC, fname), "rb") as fh:
                 self.static[path] = (fh.read(), ctype)
+        self.static["/legal"] = (legal_mod.legal_html().encode("utf-8"),
+                                 "text/html; charset=utf-8")
+        self.static["/order"] = (legal_mod.order_html().encode("utf-8"),
+                                 "text/html; charset=utf-8")
 
     # ------------------------------------------------------------------ WSGI
     def __call__(self, environ, start_response):
@@ -161,12 +272,25 @@ class App:
                     obj["retryAfter"] = err.retry_after
                     extra.append(("Retry-After", str(err.retry_after)))
                 status, headers, body = _json(err.status, obj, extra)
+            except OSError as exc:
+                if getattr(exc, "errno", None) in (28, 122):
+                    log.warning("storage full: %s", type(exc).__name__)
+                    status, headers, body = _json(
+                        503, {"error": "the service's storage is full: no space left on device",
+                              "result": "infra_failure"},
+                        [("Retry-After", str(self.cfg.retry_after_seconds))])
+                else:
+                    log.error("unhandled %s\n%s", type(exc).__name__,
+                              "".join(traceback.format_tb(exc.__traceback__)).rstrip())
+                    status, headers, body = _json(500, {"error": "internal error",
+                                                        "result": "infra_failure"})
             except Exception as exc:
                 # The type and the stack only: an exception's message could quote
                 # what was uploaded.
                 log.error("unhandled %s\n%s", type(exc).__name__,
                           "".join(traceback.format_tb(exc.__traceback__)).rstrip())
-                status, headers, body = _json(500, {"error": "internal error"})
+                status, headers, body = _json(500, {"error": "internal error",
+                                                    "result": "infra_failure"})
             headers = headers + COMMON_HEADERS + [("Content-Length", str(len(body)))]
             start_response("%d %s" % (status, STATUS_TEXT.get(status, "")), headers)
             return [body]
@@ -185,12 +309,7 @@ class App:
         if path == "/healthz":
             return 200, [("Content-Type", "text/plain; charset=utf-8")], b"ok\n"
         if path == "/readyz":
-            ready, checks, reasons = self.readiness.report()
-            body = {"ready": ready, "checks": checks}
-            if reasons:
-                body["reasons"] = reasons
-                return _json(503, body, [("Retry-After", str(self.cfg.retry_after_seconds))])
-            return _json(200, body)
+            return self._ready()
         if path == "/auth/login":
             self._require(method, "POST", environ)
             return self.login(environ)
@@ -206,20 +325,216 @@ class App:
             if auth.via == "token" and (method, path) not in TOKEN_ROUTES:
                 raise HTTPError(403, "an API token can run evaluations and read the status "
                                      "and the history; log in for this")
-            if path == "/api/status":
-                self._require(method, "GET", environ)
-                return _json(200, self.status(auth))
-            if path == "/api/evaluate":
-                self._require(method, "POST", environ)
-                return self.evaluate(auth, environ)
-            if path == "/api/history":
-                if method == "GET":
-                    return _json(200, {"entries": self.history.list(auth.name)})
-                self._require(method, "DELETE", environ)
-                deleted = self.history.delete(auth.name)
-                self.idempotency.forget_findings(auth.name)
-                return _json(200, {"deleted": deleted})
+            return self.api_route(auth, method, path, environ)
         raise HTTPError(404, "not found")
+
+    def _ready(self):
+        ready, checks, reasons = self.readiness.report()
+        body = {"status": "ready" if ready else "not ready", "ready": ready, "checks": checks}
+        if reasons:
+            body["reasons"] = reasons
+            return _json(503, body, [("Retry-After", str(self.cfg.retry_after_seconds))])
+        return _json(200, body)
+
+    def synthetic_check(self):
+        """A built-in synthetic evaluation for monitoring; no history or ledger row."""
+        if not self.sandbox.usable:
+            return {"result": tools.INFRA_FAILURE, "error": "the sandbox is not available"}
+        cbom = (b'{"bomFormat":"CycloneDX","specVersion":"1.7","metadata":'
+                b'{"component":{"type":"application","name":"synthetic"}}}')
+        try:
+            steps = tools.run_pipeline(self.toolset, self.sandbox, cbom, "1.7", None,
+                                       history_mod.today_utc().isoformat(),
+                                       self.cfg.step_timeout_seconds, self.cfg.tmp_dir or None)
+        except tools.NoSpace:
+            return {"result": tools.INFRA_FAILURE, "error": "storage full"}
+        outcome = tools.classify(steps)
+        return {"result": outcome.result, "steps": [s.get("tool") for s in steps]}
+
+    def api_route(self, auth, method, path, environ):
+        name = auth.name
+        if path == "/api/ready":
+            return self._ready()
+        if path == "/api/status":
+            self._require(method, "GET", environ)
+            return _json(200, self.status(auth))
+        if path == "/api/evaluate":
+            self._require(method, "POST", environ)
+            return self.evaluate(auth, environ)
+        if path == "/api/history":
+            if method == "GET":
+                q = _parse_qs(environ.get("QUERY_STRING", ""))
+                if "date" in q:
+                    date = q["date"][-1]
+                    if not history_mod.DATE.match(date):
+                        raise HTTPError(422, "date must be YYYY-MM-DD", "input_rejected")
+                    page = self._query_int(q, "page", 0, 0, 100000)
+                    per_page = self._query_int(q, "per_page", 100, 1, 1000)
+                    data = self.history.page(name, page, per_page, date)
+                    return _json(200, {"entries": data["entries"]} if data["total"] == 0 else data)
+                if self.history.list(name) == []:
+                    return _json(200, {"entries": []})
+                page = self._query_int(q, "page", 0, 0, 100000)
+                per_page = self._query_int(q, "per_page", 100, 1, 1000)
+                return _json(200, self.history.page(name, page, per_page))
+            self._require(method, "DELETE", environ)
+            deleted = self.history.delete(name)
+            self.idempotency.forget_findings(name)
+            return _json(200, {"deleted": deleted})
+        if path == "/api/history/daily":
+            self._require(method, "GET", environ)
+            return _json(200, {"days": self.history.daily(name)})
+        if path == "/api/history/export":
+            self._require(method, "GET", environ)
+            return _json(200, {"entries": self.history.list(name)},
+                         [("Content-Disposition", 'attachment; filename="history.json"')])
+        if path.startswith("/api/history/"):
+            self._require(method, "DELETE", environ)
+            raw = path[len("/api/history/"):]
+            if not raw.isdigit():
+                raise HTTPError(400, "a history row index is a number", "input_rejected")
+            if not self.history.delete_one(name, int(raw)):
+                raise HTTPError(404, "no such history row", "input_rejected")
+            return _json(200, {"deleted": 1})
+        if path in ("/api/account", "/api/account/consent"):
+            if path == "/api/account/consent":
+                self._require(method, "POST", environ)
+                body = self._body(environ, 4096)
+                if set(body) != {"version"}:
+                    raise HTTPError(400, "send {\"version\": ...}", "input_rejected")
+                try:
+                    self.accounts.consent(name, body["version"])
+                except ValueError as exc:
+                    raise HTTPError(422, str(exc), "input_rejected") from None
+                return _json(200, {"account": self._account_view(name)})
+            if method == "GET":
+                return _json(200, {"account": self._account_view(name),
+                                   "termsVersion": legal_mod.TERMS_VERSION,
+                                   "billingEnabled": self.cfg.billing})
+            if method in ("PATCH", "POST"):
+                self._require(method, method, environ)
+                body = self._body(environ, 4096)
+                allowed = {"company", "location", "country", "purpose", "retentionDays"}
+                if not body or set(body) - allowed:
+                    raise HTTPError(400, "send only company, location, country, purpose or retentionDays",
+                                    "input_rejected")
+                try:
+                    if "retentionDays" in body:
+                        self.accounts.set_retention(name, body["retentionDays"])
+                        self.history.purge(retention_map=self.accounts.retention_map())
+                    profile = {k: v for k, v in body.items() if k != "retentionDays"}
+                    if profile:
+                        self.accounts.update_profile(name, profile)
+                except (ValueError, TypeError) as exc:
+                    raise HTTPError(422, str(exc), "input_rejected") from None
+                return _json(200, {"account": self._account_view(name)})
+            if method == "DELETE":
+                self._require(method, "DELETE", environ)
+                return self._close_account(auth)
+            raise HTTPError(405, "method not allowed", "input_rejected")
+        if path == "/api/ledger":
+            self._require(method, "GET", environ)
+            self._account_view(name)
+            return _json(200, {
+                "rows": self.ledger.list(name),
+                "daily": self.ledger.daily(name),
+                "chargedTotal": self.ledger.charged_total(name),
+                "billingEnabled": self.cfg.billing,
+            })
+        if path == "/api/products":
+            if method == "GET":
+                return _json(200, {"products": self.products.list(name)})
+            self._require(method, "POST", environ)
+            body = self._body(environ, 4096)
+            if set(body) != {"name"}:
+                raise HTTPError(400, "send {\"name\": ...}", "input_rejected")
+            try:
+                rec = self.products.create(name, body["name"])
+            except ValueError as exc:
+                raise HTTPError(422, str(exc), "input_rejected") from None
+            return _json(200, {"product": rec})
+        if path.startswith("/api/products/"):
+            rest = path[len("/api/products/"):]
+            if rest.endswith("/history") and method == "GET":
+                pid = rest[:-len("/history")]
+                if self.products.get(name, pid) is None:
+                    raise HTTPError(404, "no such product for this account", "input_rejected")
+                return _json(200, {"entries": [e for e in self.history.list(name)
+                                               if e.get("productId") == pid]})
+            if "/" in rest:
+                raise HTTPError(404, "not found")
+            self._require(method, "DELETE", environ)
+            if not self.products.delete(name, rest):
+                raise HTTPError(404, "no such product for this account", "input_rejected")
+            return _json(200, {"deleted": True})
+        if path == "/api/tokens":
+            self._require(method, "GET", environ)
+            return _json(200, {"tokens": self.accounts.tokens_list(name)})
+        if path.startswith("/api/tokens/"):
+            if method not in ("DELETE", "POST"):
+                raise HTTPError(405, "method not allowed", "input_rejected")
+            self._require(method, method, environ)
+            rest = path[len("/api/tokens/"):]
+            if rest.endswith("/revoke"):
+                rest = rest[:-len("/revoke")]
+                try:
+                    self.accounts.revoke_token(name, rest)
+                except KeyError:
+                    raise HTTPError(404, "no such token for this account", "input_rejected") from None
+                return _json(200, {"revoked": True})
+            if rest.endswith("/delete"):
+                rest = rest[:-len("/delete")]
+                try:
+                    self.accounts.delete_token(name, rest)
+                except KeyError:
+                    raise HTTPError(404, "no such token for this account", "input_rejected") from None
+                return _json(200, {"deleted": True})
+            self._require(method, "DELETE", environ)
+            try:
+                self.accounts.delete_token(name, rest)
+            except KeyError:
+                raise HTTPError(404, "no such token for this account", "input_rejected") from None
+            return _json(200, {"deleted": True})
+        raise HTTPError(404, "not found")
+
+    def _query_int(self, query, key, default, low=0, high=1000):
+        if key not in query:
+            return default
+        value = query[key][-1]
+        if not value.isdigit() or not (low <= int(value) <= high):
+            raise HTTPError(400, "%s must be an integer from %d to %d" % (key, low, high),
+                            "input_rejected")
+        return int(value)
+
+    def _account_view(self, name):
+        rec = self.accounts.ensure(name)
+        view = {k: v for k, v in rec.items()
+                if k in ("company", "location", "country", "purpose", "plan", "plan", "retentionDays",
+                         "termsVersion", "consentedAt", "active", "screening", "created", "deleted")}
+        balance = self.accounts.balance(name)
+        view["plan"] = rec.get("plan") or "beta"
+        view["creditsRemaining"] = balance["creditsLeft"]
+        view["allowanceLeft"] = balance["allowanceLeft"]
+        view["monthlyAllowance"] = balance["monthlyAllowance"]
+        view["month"] = balance["month"]
+        view["available"] = balance["available"]
+        view["billingEnabled"] = self.cfg.billing
+        return view
+
+    def _close_account(self, auth):
+        name = auth.name
+        self.accounts.close(name)
+        deleted = self.history.delete(name)
+        self.products.delete_account(name)
+        self.sessions.drop_account(name)
+        try:
+            records = users.load(self.cfg.users_file)
+            if name in records:
+                del records[name]
+                users.save(self.cfg.users_file, records)
+        except ValueError:
+            pass
+        return _json(200, {"closed": True, "historyDeleted": deleted})
 
     # --------------------------------------------------------------- helpers
     def _require(self, method, want, environ):
@@ -266,12 +581,12 @@ class App:
         it is over limit, missing or not JSON."""
         ctype = environ.get("CONTENT_TYPE", "").split(";")[0].strip().lower()
         if ctype != "application/json":
-            raise HTTPError(415, "send application/json", result)
+            raise HTTPError(415, "send application/json", "input_rejected")
         length = environ.get("CONTENT_LENGTH", "")
         if not length.isdigit():
-            raise HTTPError(411, "a Content-Length is required", result)
+            raise HTTPError(411, "a Content-Length is required", "limit")
         if int(length) > limit:
-            raise HTTPError(413, "the request is larger than %d bytes" % limit, result)
+            raise HTTPError(413, "the request is larger than %d bytes" % limit, result or "limit")
         return int(length)
 
     def _read(self, environ, length, result=None):
@@ -293,9 +608,7 @@ class App:
             users.load(self.cfg.users_file)
         except (OSError, ValueError) as exc:
             return "the users file cannot be read (%s)" % type(exc).__name__
-        if self.cfg.billing:
-            return self.accounts.check_readable()
-        return None
+        return self.accounts.check_readable()
 
     # ---------------------------------------------------------------- routes
     def login(self, environ):
@@ -309,7 +622,7 @@ class App:
         # Each check of a password takes about 32 MiB (scrypt), so only a
         # few run at once, whoever sends them.
         if not self.logins.acquire(timeout=self.cfg.login_wait_seconds):
-            raise HTTPError(503, "too many logins at once; try again shortly", "busy",
+            raise HTTPError(503, "too many logins at once; try again shortly", "limit",
                             self.cfg.retry_after_seconds)
         try:
             ok = users.check(self.cfg.users_file, name, password)
@@ -319,11 +632,14 @@ class App:
             self.throttle.failed(name)
             raise HTTPError(401, "wrong name or password")
         self.throttle.succeeded(name)
+        self.accounts.ensure(name)
         token = self.sessions.create(name)
         return _json(200, {"name": name},
                      [("Set-Cookie", self._cookie(token, self.cfg.session_max_seconds))])
 
     def status(self, auth):
+        view = self._account_view(auth.name)
+        balance = self.accounts.balance(auth.name)
         out = {
             "name": auth.name,
             "auth": auth.via,
@@ -339,12 +655,15 @@ class App:
                        "parallelRuns": self.cfg.max_parallel_runs,
                        "runsPerAccount": self.cfg.max_runs_per_account,
                        "queuedRuns": self.cfg.max_queued_runs},
-            "retentionDays": self.cfg.retention_days,
+            "retentionDays": view.get("retentionDays", self.cfg.retention_days),
             "idempotencyHours": self.cfg.idempotency_hours,
+            "account": {"plan": view.get("plan"), "creditsRemaining": view.get("creditsRemaining"),
+                        "available": view.get("available"), "termsVersion": view.get("termsVersion"),
+                        "billingEnabled": self.cfg.billing},
             "billing": {"enabled": self.cfg.billing},
         }
         if self.cfg.billing:
-            out["billing"].update(self.accounts.balance(auth.name))
+            out["billing"].update(balance)
             out["billing"]["ledgerRetentionDays"] = self.cfg.ledger_retention_days
         return out
 
@@ -371,43 +690,63 @@ class App:
         try:
             doc = json.loads(raw.decode("utf-8"), **hooks)
         except _Strict as exc:
-            raise HTTPError(422, "%s: %s" % (what, exc), "rejected") from None
-        except (UnicodeDecodeError, ValueError, RecursionError):
-            raise HTTPError(422, "%s is not a JSON file in UTF-8" % what, "rejected") from None
+            raise HTTPError(422, "%s: %s" % (what, exc), "input_rejected") from None
+        except RecursionError:
+            raise HTTPError(422, "%s is nested too deeply (the nesting is too deep)"
+                            % what, "input_rejected") from None
+        except (UnicodeDecodeError, ValueError):
+            raise HTTPError(422, "%s is not a JSON file in UTF-8" % what, "input_rejected") from None
+        if self.cfg.max_json_depth and _max_depth(doc, self.cfg.max_json_depth):
+            raise HTTPError(422, "%s is nested too deeply (the nesting is too deep)" % what,
+                            "input_rejected")
         if not isinstance(doc, dict):
-            raise HTTPError(422, "%s is not a JSON object" % what, "rejected")
+            raise HTTPError(422, "%s is not a JSON object" % what, "input_rejected")
         return raw, doc
 
     def _raw(self, value, limit, what):
         if not isinstance(value, str):
-            raise HTTPError(400, "%s: expected a base64 string" % what, "rejected")
+            raise HTTPError(400, "%s: expected a base64 string" % what, "input_rejected")
         if len(value) > (limit + 2) * 4 // 3 + 4:
-            raise HTTPError(413, "%s is larger than %d bytes" % (what, limit), "rejected")
+            raise HTTPError(413, "%s is larger than %d bytes" % (what, limit), "limit")
         try:
             raw = base64.b64decode(value, validate=True)
         except (binascii.Error, ValueError):
-            raise HTTPError(400, "%s: not base64" % what, "rejected") from None
+            raise HTTPError(400, "%s: not base64" % what, "input_rejected") from None
         if len(raw) > limit:
-            raise HTTPError(413, "%s is larger than %d bytes" % (what, limit), "rejected")
+            raise HTTPError(413, "%s is larger than %d bytes" % (what, limit), "limit")
         return raw
 
     def _upload(self, body):
         """The CBOM's bytes and specVersion and the answers file's bytes (or
         None), each checked as before any tool runs."""
-        if set(body) - {"cbom", "answers"} or "cbom" not in body:
-            raise HTTPError(400, "send {\"cbom\": ..., \"answers\": ... or null}", "rejected")
+        if set(body) - {"cbom", "answers", "product", "productId"} or "cbom" not in body:
+            raise HTTPError(400, "send {\"cbom\": ..., \"answers\": ... or null}", "input_rejected")
+        product_id = None
+        pfield = None
+        for field in ("product", "productId"):
+            if field in body:
+                if pfield is None:
+                    pfield = (field, body[field])
+                elif body[field] != pfield[1]:
+                    raise HTTPError(400, "product and productId disagree", "input_rejected")
+        if pfield is not None:
+            pid = pfield[1]
+            if not isinstance(pid, str):
+                raise HTTPError(404, "no such product for this account", "input_rejected")
+            product_id = pid
         cbom_raw, cbom = self._decode(body["cbom"], self.cfg.max_cbom_bytes, "the CBOM")
         if "CycloneDX" not in (cbom.get("bomFormat"), cbom.get("specFormat")):
-            raise HTTPError(422, "the CBOM is not a CycloneDX document", "rejected")
+            raise HTTPError(422, "the CBOM is not a CycloneDX document", "input_rejected")
         spec = cbom.get("specVersion")
         if spec not in SPEC_VERSIONS:
             raise HTTPError(422, "specVersion must be one of %s" % ", ".join(SPEC_VERSIONS),
-                            "rejected")
+                            "input_rejected")
+        _validate_cbom_shape(cbom)
         answers_raw = None
         if body.get("answers") is not None:
             answers_raw, _ = self._decode(body["answers"], self.cfg.max_answers_bytes,
                                           "the answers file", strict=True)
-        return cbom_raw, spec, answers_raw
+        return cbom_raw, spec, answers_raw, product_id
 
     def _busy(self, refused):
         return HTTPError(refused.status, refused.message, refused.result, refused.retry_after)
@@ -423,37 +762,46 @@ class App:
                                "try again later",
                        "tmp": "the service's temporary area is full, so nothing is run; "
                               "try again shortly"}.get(name, problem)
-            raise HTTPError(503, message, "infrastructure", retry)
+            raise HTTPError(503, message, "infra_failure", retry)
+        ok, why = self.accounts.usable(auth.name)
+        if not ok:
+            raise HTTPError(403, why, "input_rejected")
+        if not self.rate.allowed(auth.name):
+            raise HTTPError(429, "this account is sending evaluations too quickly; try again later",
+                            "limit", retry)
         try:
             key = idempotency.parse_key(environ.get("HTTP_IDEMPOTENCY_KEY"))
         except ValueError as exc:
-            raise HTTPError(400, str(exc), "rejected") from None
-        length = self._length(environ, self.cfg.max_body_bytes, "rejected")
+            raise HTTPError(400, str(exc), "input_rejected") from None
+        length = self._length(environ, self.cfg.max_body_bytes, "limit")
         if key is not None:
             try:
                 first = self.idempotency.begin(auth.name, key)
             except idempotency.InProgress:
                 raise HTTPError(409, "a request with this Idempotency-Key is still running",
-                                "busy", retry) from None
+                                "limit", retry) from None
             if first is not None:
-                return self._replay(first, self._read(environ, length, "rejected"))
+                return self._replay(first, self._read(environ, length, "input_rejected"))
         try:
             return self._run(auth, key, environ, length)
         finally:
             if key is not None:
                 self.idempotency.finish(auth.name, key)  # lets the key go, if still held
 
+    def wait_runs(self, timeout=None):
+        return self.queue.wait_idle(timeout if timeout is not None else 0)
+
     def _replay(self, first, body):
         """The answer to a retry: the first request's summary, nothing run."""
-        if set(body) - {"cbom", "answers"} or "cbom" not in body:
-            raise HTTPError(400, "send {\"cbom\": ..., \"answers\": ... or null}", "rejected")
+        if set(body) - {"cbom", "answers", "product", "productId"} or "cbom" not in body:
+            raise HTTPError(400, "send {\"cbom\": ..., \"answers\": ... or null}", "input_rejected")
         cbom = _sha256(self._raw(body["cbom"], self.cfg.max_cbom_bytes, "the CBOM"))
         answers = (_sha256(self._raw(body["answers"], self.cfg.max_answers_bytes,
                                      "the answers file"))
                    if body.get("answers") is not None else None)
         if "sha256" in first and (first["sha256"], first.get("answersSha256")) != (cbom, answers):
             raise HTTPError(422, "this Idempotency-Key was used for a different upload in the "
-                                 "last %d hours" % self.cfg.idempotency_hours, "rejected")
+                                 "last %d hours" % self.cfg.idempotency_hours, "input_rejected")
         out = {"result": first["result"], "replayed": True, "requestId": first["request"],
                "at": first["at"]}
         for k in ("sha256", "answersSha256", "history"):
@@ -469,96 +817,169 @@ class App:
         request_id = "r" + secrets.token_hex(12)
         reserved = ticket = None
         try:
-            if self.cfg.billing:
-                try:
-                    self.accounts.reserve(name)
-                    reserved = name
-                except accounts_mod.NoEvaluationsLeft as exc:
-                    raise HTTPError(402, "no evaluations left for this account: this month's "
-                                         "allowance is used and no unexpired credits are left",
-                                    "rejected", extra={"balance": exc.balance}) from None
+            try:
+                self.accounts.reserve(name)
+                reserved = name
+            except accounts_mod.NoEvaluationsLeft as exc:
+                raise HTTPError(402, "no evaluations left for this account: this month's "
+                                     "allowance is used and no unexpired credits are left",
+                                "input_rejected", extra={"balance": exc.balance}) from None
             try:
                 ticket = self.queue.admit(name)
                 self.queue.wait(ticket)
             except Refused as refused:
                 raise self._busy(refused) from None
             # Only now, holding a run slot, is the upload read.
-            cbom_raw, spec, answers_raw = self._upload(self._read(environ, length, "rejected"))
+            cbom_raw, spec, answers_raw, product_id = self._upload(
+                self._read(environ, length, "input_rejected"))
+            if product_id is not None and self.products.get(name, product_id) is None:
+                raise HTTPError(404, "no such product for this account", "input_rejected")
             sha = {"sha256": _sha256(cbom_raw)}
             if answers_raw is not None:
                 sha["answersSha256"] = _sha256(answers_raw)
+            if product_id is not None:
+                sha["productId"] = product_id
             if key is not None and any(v in key.lower() for v in sha.values()):
                 raise HTTPError(400, "the Idempotency-Key must not hold the SHA-256 of an "
-                                     "upload: the key is kept in the billing ledger", "rejected")
+                                     "upload: the key is kept in the billing ledger", "input_rejected")
+            fingerprint = _sha256(cbom_raw + b"\0" + (answers_raw or b"")
+                                  + b"\0" + self.toolset.commit.encode("utf-8"))
+            duplicate = self.recent.duplicate(name, fingerprint)
+            if duplicate:
+                self.accounts.release(name)
+                reserved = None
             date = history_mod.today_utc().isoformat()
-            try:
-                steps = tools.run_pipeline(self.toolset, self.sandbox, cbom_raw, spec,
-                                           answers_raw, date, self.cfg.step_timeout_seconds,
-                                           self.cfg.tmp_dir or None)
-            except tools.NoSpace:
-                log.warning("evaluation %s: no space for the run's directory", request_id)
-                raise HTTPError(503, "the service's temporary area is full, so nothing was run; "
-                                     "try again shortly", "infrastructure", retry) from None
+            steps, abandoned = self._pipeline(environ, cbom_raw, answers_raw, spec, date)
             del cbom_raw, answers_raw
-            return self._finish(auth, key, request_id, date, sha, steps)
+            if abandoned:
+                log.info("evaluation %s: client disconnected, run abandoned", request_id)
+                return _json(503, {"error": "client disconnected; the run was not counted",
+                                   "abandoned": True, "result": "limit"})
+            result = self._finish(auth, key, request_id, date, sha, steps, bill=not duplicate)
+            try:
+                tag = json.loads(result[2]).get("result")
+            except (ValueError, TypeError, IndexError):
+                tag = None
+            if tag == tools.EVALUATED and not duplicate:
+                self.recent.remember(name, fingerprint)
+            return result
         finally:
             if ticket is not None:
                 self.queue.release(ticket)
             if reserved is not None:
                 self.accounts.release(reserved)
 
-    def _finish(self, auth, key, request_id, date, sha, steps):
+    def _pipeline(self, environ, cbom_raw, answers_raw, spec, date):
+        """Run the tools in a worker so a client disconnect can stop them."""
+        done = threading.Event()
+        state = {}
+        group = tools.CancelGroup()
+
+        def work():
+            tools.set_cancel_group(group)
+            try:
+                state["steps"] = tools.run_pipeline(
+                    self.toolset, self.sandbox, cbom_raw, spec, answers_raw, date,
+                    self.cfg.step_timeout_seconds, self.cfg.tmp_dir or None)
+            except BaseException as exc:
+                state["exc"] = exc
+            finally:
+                tools.set_cancel_group(None)
+                done.set()
+
+        threading.Thread(target=work, name="evaluation", daemon=True).start()
+        abandoned = False
+        while not done.is_set():
+            if _client_gone(environ):
+                abandoned = True
+                group.cancel()
+                done.wait(2.0)
+                break
+            done.wait(0.05)
+        exc = state.get("exc")
+        if exc is not None and not abandoned:
+            if isinstance(exc, tools.NoSpace):
+                log.warning("evaluation: no space for the run's directory")
+                raise HTTPError(503, "the service's temporary area is full, so nothing was run; "
+                                     "try again shortly", "infra_failure", self.cfg.retry_after_seconds)
+            if isinstance(exc, OSError) and getattr(exc, "errno", None) in (28, 122):
+                raise HTTPError(503, "the service's storage is full: no space left on device",
+                                "infra_failure", self.cfg.retry_after_seconds)
+            raise exc
+        return state.get("steps", []), abandoned
+
+    def _finish(self, auth, key, request_id, date, sha, steps, bill=True,
+                forced_result=None, abandon=False, remember_key=True):
         """Keep the run's record, charge it, and answer."""
         name, retry = auth.name, self.cfg.retry_after_seconds
-        outcome = tools.classify(steps)
-        result = outcome.result
+        if forced_result is not None:
+            result = forced_result
+            outcome = tools.Outcome(result, None, "the client disconnected", limit=None)
+            unassessable = False
+        else:
+            outcome = tools.classify(steps)
+            result = outcome.result
+            unassessable = False
+            if result == tools.EVALUATED and _no_interfaces(steps):
+                result = tools.INPUT_REJECTED
+                unassessable = True
         head = dict(sha, date=date, toolCommit=self.toolset.commit)
         line = {"result": result, "request": request_id, "key": key, "via": auth.ledger_via}
         log.info("evaluation %s: %s", request_id, result)
         try:
             entry = self.history.add(name, dict(head, result=result, requestId=request_id,
                                                  steps=tools.history_steps(steps)))
-            if key is not None:
+            if key is not None and remember_key and not abandon:
                 self.idempotency.finish(name, key, dict(
                     sha, request=request_id, status=RESULT_STATUS[result], result=result,
-                    at=iso(self.wall()), history=entry))
-            charge = balance = None
-            if self.cfg.billing:
-                charge, balance = self.accounts.settle(name, line)
+                    at=iso(self.idempotency.clock()), history=entry))
+            charge, balance = self.accounts.settle(name, line, bill=bill)
         except OSError as exc:
             log.error("evaluation %s: its record could not be written (%s)", request_id,
                       type(exc).__name__)
-            if self.cfg.billing:
-                try:
-                    self.accounts.settle(name, dict(line, result=tools.INFRASTRUCTURE))
-                except OSError:
-                    pass
+            try:
+                self.accounts.settle(name, dict(line, result=tools.INFRA_FAILURE), bill=False)
+            except OSError:
+                pass
             raise HTTPError(503, "the run finished, but the service could not keep its record "
                                  "(its data volume is full or cannot be written); it is not "
                                  "counted; try again later",
-                            "infrastructure", retry,
+                            "infra_failure", retry,
                             extra={"requestId": request_id, **head}) from None
         body = dict(head, result=result, requestId=request_id, history=entry)
         if self.cfg.billing:
             body["charge"], body["balance"] = charge, balance
         headers = [("X-Request-Id", request_id)]
+        if abandon:
+            body.update(error="client disconnected; the run was not counted", abandoned=True)
+            return _json(503, body, headers)
+        refused = tools.refused_input(steps)
+        if refused is not None and not unassessable and forced_result is None:
+            body.update(error=refused, tool=tools.SCANNER, exit=steps[-1]["exit"])
+            return _json(422, body, headers)
+        if unassessable:
+            body["unassessable"] = True
+            body["assessment"] = ("not assessed: the CBOM declares no interfaces; "
+                                  "an empty summary is not a finding")
         if result == tools.EVALUATED:
             body["steps"] = self._shown(steps)
             return _json(200, body, headers)
         step = outcome.step
-        body.update(error=outcome.message(self.cfg.step_timeout_seconds), tool=step["tool"],
-                    exit=step.get("exit"))
-        if result == tools.INPUT_REFUSED:
-            # The converter's own message, unchanged; nothing else of the run
-            # is returned or kept.
-            return _json(422, body, headers)
+        if step is not None:
+            body.update(error=outcome.message(self.cfg.step_timeout_seconds), tool=step["tool"],
+                        exit=step.get("exit"))
         if result == tools.LIMIT:
             body["limit"] = outcome.limit
-        if result == tools.INFRASTRUCTURE:
+        if result == tools.INFRA_FAILURE:
             body["retryAfter"] = retry
             headers.append(("Retry-After", str(retry)))
-        body["steps"] = self._shown(steps, outcome.step if self.cfg.billing else None)
-        return _json(RESULT_STATUS[result], body, headers)
+        body["steps"] = self._shown(steps, step if bill else None)
+        if result == tools.INFRA_FAILURE and step is not None and step.get("_noSpace"):
+            body["error"] = "the service's storage is full: no space left on device"
+            return _json(503, body, headers)
+        if result == tools.INFRA_FAILURE and step is not None and step.get("_stopped"):
+            return _json(503, body, headers)
+        return _json(200, body, headers)
 
     def _shown(self, steps, only=None):
         """The steps as returned: as the tools printed them. With only (a run
@@ -579,7 +1000,7 @@ class App:
     def drain(self, server):
         """Stop: refuse new runs and those waiting, let the running ones end
         within CBOM_HOST_SHUTDOWN_GRACE_SECONDS, then stop their tools (those
-        runs answer 503 "infrastructure", not counted) and let their answers
+        runs answer 503 "infra_failure", not counted) and let their answers
         be sent."""
         self.stopping.set()
         self.queue.stop()
@@ -604,6 +1025,19 @@ class App:
 
 class _Strict(ValueError):
     pass
+
+
+def _parse_qs(query):
+    out = {}
+    for part in query.split("&"):
+        if not part:
+            continue
+        if "=" in part:
+            k, v = part.split("=", 1)
+        else:
+            k, v = part, ""
+        out.setdefault(k, []).append(v)
+    return out
 
 
 def _unique_keys(pairs):

@@ -1,10 +1,13 @@
 # Billing
 
-Off unless `CBOM_HOST_BILLING=1`. With it off, nothing is charged, no run
-needs a plan or credits, and no billing ledger line is written for a run.
-No payment provider is connected: the FastSpring receiver below follows
-FastSpring's public documentation and is tested with synthetic payloads,
-signed with a test secret, only.
+Paid billing is off unless `CBOM_HOST_BILLING=1`. The accounts, credits and
+billing ledger work with it off too: a new account gets free beta credits
+(`CBOM_HOST_BETA_CREDITS`, default 1000), only an `evaluated` run uses one,
+and a ledger line is written for each run. With `CBOM_HOST_BILLING=1` a run
+starts only when an evaluation is left and the answer also carries the
+charge and balance. No payment provider is connected: the FastSpring
+receiver below follows FastSpring's public documentation and is tested with
+synthetic payloads, signed with a test secret, only.
 
 ## What a run is, and what is counted
 
@@ -14,16 +17,16 @@ Every run that reaches the tools gets one result type (`host/tools.py`,
 | `result` | Status | Counted |
 |---|---|---|
 | `evaluated`: every step ended with one of its tool's documented statuses, whether the CBOM conforms or not (the validator's `REFUSED` verdict, exit 4, is a verdict too) | 200 | yes |
-| `input_refused`: a converter refused the input as it documents (`scanner_to_profile.py` exit 2 with `INPUT: `, `cdx17_to_20.py` exit 1) | 422 | no |
-| `tool_error`: an uncaught exception, an undocumented exit status, or a signal other than the limits' | 502 | no |
-| `limit`: the step timeout, or the CPU time, memory or file size limit | 413 | no |
-| `infrastructure`: the sandbox could not start a tool, a run directory ran out of space, the service was stopping, or the run's record could not be written | 503 | no |
+| `input_rejected`: `scanner_to_profile.py` refused the input (422, stderr starting `INPUT: `); or `cdx17_to_20.py` refused a documented input (200 with the tag); or the CBOM declares no interfaces (200 with the tag, `unassessable: true`, assessment "not assessed") | 422 or 200 | no |
+| `tool_error`: an uncaught exception, an undocumented exit status, or a signal other than the limits' | 200 | no |
+| `limit`: the step timeout, the CPU time, memory or file size limit, or the client disconnecting and the tools being stopped | 200 (503 abandoned when the client disconnected) | no |
+| `infra_failure`: the sandbox could not start a tool, space ran out, the service was stopping, or the run's record could not be written | 200 with the tag; 503 with `Retry-After` when stopping or storage is full | no |
 
 The first step that does not end with one of its tool's documented statuses
-decides, and the run stops there. A request refused before any tool runs
-(`rejected`, `busy`, or `infrastructure` when the service is not ready) is not
-a run: nothing is kept of it, and it is not counted.
-
+decides, and the run stops there. A request refused before any tool runs (`input_rejected`, `limit`, or
+`infra_failure` when the service is not ready) is not a run: nothing is kept
+of it, and it is not counted. A run that reached the tools and did not end
+as `evaluated` keeps its history entry and ledger line with `charge: null`.
 With billing on, the answer to a run that is not counted holds the output of
 the step that decided (so that what failed can be seen and reported) and
 only the exit status of the others (`outputWithheld`): a run that is not
@@ -41,7 +44,7 @@ least 366, since credits last up to 6 months). Nothing else removes or
 rewrites a line. How long it must be kept for tax is a question for a tax
 adviser; the setting is there to follow the answer.
 
-A line for a run (`"kind": "evaluation"`, with billing on) holds exactly:
+A line for a run (`"kind": "evaluation"`, always written) holds exactly:
 
 | Field | |
 |---|---|
@@ -67,7 +70,7 @@ other field is refused before it is written.
 each result type, and how many were charged to the allowance and to credits.
 
 A run whose record cannot be written (the data volume is full) is answered
-503 `infrastructure` and is not counted: when its ledger line cannot be
+503 `infra_failure` and is not counted: when its ledger line cannot be
 written, the evaluation it used is given back in the accounts file. The
 history entry is written before the charge, so a run counted always has one
 (unless the user deleted it since).
@@ -82,13 +85,13 @@ ledger. Within `CBOM_HOST_IDEMPOTENCY_HOURS` (24) of the first request with a
 key, from the same account:
 
 - while the first runs, another gets 409 and `Retry-After`;
-- once it has finished as `evaluated`, `input_refused`, `tool_error` or
+- once it has finished as `evaluated`, `input_rejected`, `tool_error` or
   `limit`, another with the same upload gets that status and the first one's
   summary (`replayed: true`, its `requestId`, `result`, the SHA-256 and the
   history entry), runs nothing, and is counted once;
 - another with a different upload gets 422.
 
-An `infrastructure` result is not final: the same key may be sent again, and
+An `infra_failure` result is not final: the same key may be sent again, and
 then runs. Keys are per account. `<data dir>/idempotency/<name>.json` holds
 an account's keys of the window: the key, the request id, the time, the
 status, the result type and, until the user deletes the history, the two
@@ -97,9 +100,11 @@ rest stays until the window ends, so that a retry is still counted once.
 
 ## Accounts, plans and credits
 
-An account has the name of an invited user (`host/users.py`). With billing
-on, a run starts only when its account has an evaluation left; else 402 with
-the account's balance. What is left:
+An account has the name of an invited user (`host/users.py`). It is created
+on first login or use; with billing off it starts with plan `beta` and
+`CBOM_HOST_BETA_CREDITS` free credits (expiring at most 6 months after they
+are granted). A run starts only when its account has an evaluation left;
+else 402 with the account's balance. What is left:
 
 - this month's allowance: the plan's monthly allowance, plus that of each of
   the account's FastSpring subscriptions that is active (or canceled but not
@@ -127,8 +132,28 @@ python -m host.accounts unlink <name> <fastspring-account-id>
 python -m host.accounts token add <name> <label>
 python -m host.accounts token list <name>
 python -m host.accounts token revoke <name> <token-id>
+python -m host.accounts screen <name> <date> <listVersion> <clear|listed> <checker> <allow|deny>
 python -m host.accounts usage <YYYY-MM>
 ```
+
+`/api/account` reads and changes company/location/country/purpose and
+`retentionDays` (only shorter), records consent (`POST /api/account/consent`
+with the terms version), and `DELETE /api/account` closes it: history,
+products, tokens and login are removed while ledger lines remain. A foreign
+account (country other than `JP`) cannot evaluate until the operator records
+a check against the latest METI Foreign User List with `screen`; a listed
+match, weapons-of-mass-destruction purpose, or a profile change clears the
+record and refuses again. `/api/ledger` lists the account's rows and daily
+counts; `/api/products` keeps customer-named products, and a run may name
+one with `product`/`productId`; `/api/history` is paged (`page`, `per_page`),
+with `/api/history/daily`, `/api/history/export`, `DELETE /api/history/<n>`
+for one row and `DELETE /api/history` for all. Backup/restore is
+`python -m host.backup backup <data_dir> <archive.tar.gz>` and
+`restore <archive.tar.gz> <new_dir>` (users, history, accounts, ledger,
+products, idempotency and the product map; restore to a new or empty
+directory). `/legal` and `/order` hold the terms, privacy notice draft and
+Japan legal notice; they state FastSpring as merchant of record for paid
+plans and show no tax registration number.
 
 Each change is recorded in the ledger.
 
@@ -136,8 +161,10 @@ Each change is recorded in the ledger.
 
 For uploads from CI: `Authorization: Bearer cph_...`. `token add` prints the
 token once; the accounts file keeps its SHA-256, its id, its label and when
-it was made. A token may `POST /api/evaluate` and `GET /api/status` and
-`GET /api/history`, not delete the history (403; log in for that). It works
+it was made. A token may `POST /api/evaluate` and read `GET /api/status`, `/api/history`,
+`/api/history/daily`, `/api/history/export`, `/api/account`, `/api/ledger`
+and `/api/products`; it cannot delete, patch, create or close (403; log in
+for that). It works
 only while its user exists in the users file, and, unlike a session, after a
 restart. A request that sends `Authorization` is judged by it alone: a wrong
 token is 401 even with a valid session cookie.

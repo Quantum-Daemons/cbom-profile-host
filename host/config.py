@@ -73,7 +73,9 @@ class Config:
     max_parallel_runs: int
     # Readiness
     min_free_data_bytes: int
+    max_json_depth: int
     tmp_bytes_per_run: int
+    tmpfs_margin_bytes: int
     ready_recheck_seconds: int
     # Admission
     max_runs_per_account: int
@@ -82,10 +84,12 @@ class Config:
     retry_after_seconds: int
     max_parallel_logins: int
     login_wait_seconds: int
+    account_rate_per_minute: int
     max_connections: int
     shutdown_grace_seconds: int
     # Billing
     billing: bool
+    beta_credits: int
     ledger_retention_days: int
     billing_utc_offset: datetime.timedelta
     idempotency_hours: int
@@ -124,20 +128,24 @@ def from_env(env=None):
         max_body_bytes=(max_cbom + max_answers) * 4 // 3 + 64 * 1024,
         max_parallel_runs=max_parallel,
         min_free_data_bytes=_int(env, "CBOM_HOST_MIN_FREE_DATA_BYTES", 32 * MIB, minimum=0),
+        max_json_depth=_int(env, "CBOM_HOST_MAX_JSON_DEPTH", 512, minimum=0),
         # A run's directory holds the CBOM, the answers file and the document a
         # converter writes, which is at most about as large again.
         tmp_bytes_per_run=_int(env, "CBOM_HOST_TMP_BYTES_PER_RUN",
-                               2 * max_cbom + max_answers + MIB, minimum=0),
+                               12 * MIB, minimum=0),
+        tmpfs_margin_bytes=_int(env, "CBOM_HOST_TMPFS_MARGIN_BYTES", 8 * MIB, minimum=0),
         ready_recheck_seconds=_int(env, "CBOM_HOST_READY_RECHECK_SECONDS", 60, minimum=1),
         max_runs_per_account=_int(env, "CBOM_HOST_MAX_RUNS_PER_ACCOUNT", 1, minimum=1),
-        max_queued_runs=_int(env, "CBOM_HOST_MAX_QUEUED_RUNS", 2 * max_parallel, minimum=0),
+        max_queued_runs=_int(env, "CBOM_HOST_MAX_QUEUED_RUNS", 16, minimum=0),
         queue_wait_seconds=_int(env, "CBOM_HOST_QUEUE_WAIT_SECONDS", 30, minimum=0, maximum=30),
         retry_after_seconds=_int(env, "CBOM_HOST_RETRY_AFTER_SECONDS", 10, minimum=1),
         max_parallel_logins=_int(env, "CBOM_HOST_MAX_PARALLEL_LOGINS", 2, minimum=1),
         login_wait_seconds=_int(env, "CBOM_HOST_LOGIN_WAIT_SECONDS", 5, minimum=0),
+        account_rate_per_minute=_int(env, "CBOM_HOST_ACCOUNT_RATE_PER_MINUTE", 30, minimum=1),
         max_connections=_int(env, "CBOM_HOST_MAX_CONNECTIONS", 64, minimum=2),
         shutdown_grace_seconds=_int(env, "CBOM_HOST_SHUTDOWN_GRACE_SECONDS", 8, minimum=0),
         billing=_flag(env, "CBOM_HOST_BILLING", False),
+        beta_credits=_int(env, "CBOM_HOST_BETA_CREDITS", 1000, minimum=0),
         ledger_retention_days=_int(env, "CBOM_HOST_LEDGER_RETENTION_DAYS", 2557,
                                    minimum=MIN_LEDGER_RETENTION_DAYS),
         billing_utc_offset=_offset(env, "CBOM_HOST_BILLING_UTC_OFFSET", "+00:00"),

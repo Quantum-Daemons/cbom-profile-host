@@ -98,7 +98,7 @@ class Readiness:
             free, total = free_bytes(self.tmp_root), total_bytes(self.tmp_root)
         except OSError as exc:
             return "the temporary area cannot be read (%s)" % exc.strerror
-        need_all = cfg.tmp_bytes_per_run * cfg.max_parallel_runs
+        need_all = cfg.tmp_bytes_per_run * cfg.max_parallel_runs + cfg.tmpfs_margin_bytes
         if total < need_all:
             return ("the temporary area holds %d bytes; %d parallel runs need up to %d"
                     % (total, cfg.max_parallel_runs, need_all))

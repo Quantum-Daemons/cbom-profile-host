@@ -462,7 +462,7 @@ class ResponseTests(ReaderCase):
 
 class DiscoveryTests(ReaderCase):
     def test_a_failed_attempt_moves_to_the_next_endpoint(self):
-        self.server.routes[API + "/discovery"] = json_reply({"message": "busy"}, 503)
+        self.server.routes[API + "/discovery"] = json_reply({"message": "limit"}, 503)
         result = self.run_reader(TEI)
         self.assertExit(result, 0)
         self.assertEqual(self.server.paths()[1:3], [API + "/discovery", "/mytea/v1.0.0/discovery"])
@@ -481,7 +481,7 @@ class DiscoveryTests(ReaderCase):
         self.assertNotIn("/mytea/v1.0.0/discovery", self.server.paths())
 
     def test_both_endpoints_failing(self):
-        busy = json_reply({"message": "busy"}, 503)
+        busy = json_reply({"message": "limit"}, 503)
         self.server.routes[API + "/discovery"] = busy
         self.server.routes["/mytea/v1.0.0/discovery"] = busy
         result = self.run_reader(TEI)

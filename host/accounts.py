@@ -2,6 +2,7 @@
 and API tokens for CI uploads. Its command line, for the owner:
 
     python -m host.accounts show [<name>]
+    python -m host.accounts screen <name> <date> <listVersion> <clear|listed> <checker> <allow|deny>
     python -m host.accounts plan <name> <plan> <monthly-allowance>
     python -m host.accounts plan <name> --none
     python -m host.accounts grant <name> <credits> [--months 1-6] [--note TEXT]
@@ -41,12 +42,33 @@ import tempfile
 import threading
 
 from . import users as users_mod
+from .legal import TERMS_VERSION
 from .ledger import Ledger, iso, parse_iso, utc_now
 
 FORMAT = "cbom-profile-host.accounts"
 MAX_CREDIT_MONTHS = 6
 TOKEN_PREFIX = "cph_"
 MAX_TOKENS = 20
+COUNTRY_RE = __import__("re").compile(r"^[A-Z]{2}$")
+WMD_WORDS = ("weapon of mass destruction", "weapons of mass destruction", "wmd",
+             "chemical weapon", "biological weapon", "nuclear weapon", "mass destruction")
+
+
+def _text(value, limit):
+    if not isinstance(value, str) or len(value) > limit:
+        raise ValueError("not text within %d characters" % limit)
+    if any(ord(c) < 32 for c in value) and "\n" not in value and "\t" not in value:
+        raise ValueError("control character in text")
+    return value.strip()
+
+
+def _now_iso():
+    return iso(utc_now())
+
+
+def _has_wmd(purpose):
+    low = (purpose or "").lower()
+    return any(word in low for word in WMD_WORDS)
 
 
 class NoEvaluationsLeft(Exception):
@@ -75,15 +97,28 @@ def _empty():
     return {"format": FORMAT, "accounts": {}, "fastspringEvents": {}}
 
 
-def new_account():
-    return {"plan": None, "monthlyAllowance": 0, "usage": {}, "credits": [], "tokens": [],
-            "fastspring": {"accounts": [], "subscriptions": {}}}
+def new_account(beta_credits=0, retention_days=365):
+    rec = {"plan": None, "monthlyAllowance": 0, "usage": {}, "credits": [], "tokens": [],
+           "fastspring": {"accounts": [], "subscriptions": {}},
+           "company": "", "location": "", "country": "JP", "purpose": "",
+           "retentionDays": retention_days, "termsVersion": TERMS_VERSION,
+           "consentedAt": _now_iso(), "active": True, "screening": None,
+           "created": _now_iso(), "deleted": False}
+    if beta_credits > 0:
+        rec["plan"] = "beta"
+        rec["credits"].append({"id": "beta", "credits": beta_credits, "remaining": beta_credits,
+                               "granted": rec["created"],
+                               "expires": iso(add_months(utc_now(), MAX_CREDIT_MONTHS)),
+                               "source": "beta"})
+    return rec
 
 
 class Accounts:
     def __init__(self, data_dir, ledger, users_file, utc_offset=datetime.timedelta(0),
-                 clock=utc_now):
+                 clock=utc_now, beta_credits=0, retention_days=365, billing=False):
         self.path = os.path.join(data_dir, "accounts.json")
+        self.beta_credits = beta_credits if not billing else 0
+        self.default_retention = retention_days
         self.lock_path = os.path.join(data_dir, ".accounts.lock")
         self.data_dir = data_dir
         self.ledger = ledger
@@ -158,6 +193,138 @@ class Accounts:
             return "the accounts file cannot be read (%s)" % type(exc).__name__
         return None
 
+    def ensure(self, name):
+        """The account record, creating a free beta account on first use."""
+        if not (isinstance(name, str) and users_mod.NAME_RE.match(name)):
+            raise ValueError("not a user name: %r" % name)
+        with self.locked():
+            data = self.read()
+            if name not in data["accounts"]:
+                data["accounts"][name] = new_account(self.beta_credits, self.default_retention)
+                self.write(data)
+            return dict(data["accounts"][name])
+
+    # ---------------------------------------------------- profile and consent
+    def update_profile(self, name, fields):
+        allowed = {"company", "location", "country", "purpose"}
+        if not isinstance(fields, dict) or not fields or set(fields) - allowed:
+            raise ValueError("send company, location, country or purpose")
+        limits = {"company": 200, "location": 300, "country": 2, "purpose": 500}
+        clean = {k: _text(v, limits[k]) for k, v in fields.items()}
+        if "country" in clean:
+            clean["country"] = clean["country"].upper()
+            if not COUNTRY_RE.match(clean["country"]):
+                raise ValueError("country must be two uppercase letters")
+
+        def fn(acct, data, now):
+            acct.update(clean)
+            acct["screening"] = None
+            return []
+        return self._change(name, fn)
+
+    def consent(self, name, version):
+        if version != TERMS_VERSION:
+            raise ValueError("unknown terms version")
+
+        def fn(acct, data, now):
+            acct["termsVersion"] = version
+            acct["consentedAt"] = iso(now)
+            return []
+        return self._change(name, fn)
+
+    def set_retention(self, name, days):
+        if (not isinstance(days, int) or isinstance(days, bool) or days < 1
+                or days > self.default_retention):
+            raise ValueError("retentionDays must be between 1 and %d" % self.default_retention)
+
+        def fn(acct, data, now):
+            acct["retentionDays"] = min(acct.get("retentionDays", self.default_retention), days) \
+                if acct.get("retentionDays") else days
+            return []
+        return self._change(name, fn)
+
+    def retention_for(self, name):
+        return self.ensure(name).get("retentionDays", self.default_retention)
+
+    def retention_map(self):
+        data = self.read()
+        return {n: rec.get("retentionDays", self.default_retention)
+                for n, rec in data["accounts"].items() if isinstance(rec, dict)}
+
+    def record_screening(self, name, date, list_version, result, checker, decision):
+        values = {"date": _text(str(date), 40), "listVersion": _text(list_version, 120),
+                  "result": _text(result, 40).lower(), "checker": _text(checker, 120),
+                  "decision": _text(decision, 40).lower()}
+        if not all(values.values()):
+            raise ValueError("date, listVersion, result, checker and decision are required")
+
+        def fn(acct, data, now):
+            acct["screening"] = values
+            return []
+        return self._change(name, fn)
+
+    def usable(self, name):
+        """(ok, reason) for starting an evaluation."""
+        rec = self.ensure(name)
+        if rec.get("deleted"):
+            return False, "account is closed"
+        if not rec.get("active", False):
+            return False, "account is not active"
+        if _has_wmd(rec.get("purpose", "")):
+            return False, "purpose is not allowed for this service"
+        if rec.get("country", "JP") != "JP":
+            if not (rec.get("company") and rec.get("location") and rec.get("purpose")):
+                return False, "foreign account profile is incomplete"
+            check = rec.get("screening")
+            if not isinstance(check, dict) or not all(
+                    check.get(k) for k in ("date", "listVersion", "result", "checker", "decision")):
+                return False, "foreign account has no screening record"
+            if check.get("result") not in ("clear", "not listed", "not_listed", "no match"):
+                return False, "account matches the foreign user list"
+            if check.get("decision") not in ("allow", "allowed"):
+                return False, "the screening decision does not allow the account"
+        return True, None
+
+    def close(self, name):
+        def fn(acct, data, now):
+            acct["active"] = False
+            acct["deleted"] = True
+            acct["deletedAt"] = iso(now)
+            acct["tokens"] = []
+            return [{"kind": "link", "fastspringAccount": "", "action": "close", "source": "account"}]
+        # link line requires fastspringAccount non-empty? ledger allows empty string; better no ledger line
+        with self.locked():
+            data = self.read()
+            now = self.clock()
+            acct = data["accounts"].setdefault(name, new_account(0, self.default_retention))
+            acct["active"], acct["deleted"], acct["deletedAt"] = False, True, iso(now)
+            acct["tokens"] = []
+            self.write(data)
+            return dict(acct)
+
+    def tokens_list(self, name):
+        acct = self.read()["accounts"].get(name) or {}
+        return [{"id": t["id"], "created": t["created"], "label": t["label"]}
+                for t in acct.get("tokens", [])]
+
+    def delete_token(self, name, token_id):
+        def fn(acct, data, now):
+            tokens = acct.get("tokens", [])
+            kept = [t for t in tokens if t["id"] != token_id]
+            if len(kept) == len(tokens):
+                raise KeyError("no token %s for %s" % (token_id, name))
+            acct["tokens"] = kept
+            return [{"kind": "token", "token": token_id, "action": "delete", "label": ""}]
+        return self._change(name, fn)
+
+    def delete_account_data(self, name):
+        with self.locked():
+            data = self.read()
+            acct = data["accounts"].get(name)
+            if acct is not None:
+                acct["tokens"] = []
+                self.write(data)
+
     # --------------------------------------------------------------- balance
     def month(self, now=None):
         return ((now or self.clock()) + self.offset).strftime("%Y-%m")
@@ -198,6 +365,7 @@ class Accounts:
     def reserve(self, name):
         """Hold one evaluation for a run about to start. Raises
         NoEvaluationsLeft when none is left beyond those already held."""
+        self.ensure(name)
         with self.mem:
             balance = self.balance(name)
             held = self.reserved.get(name, 0)
@@ -214,7 +382,7 @@ class Accounts:
             else:
                 self.reserved.pop(name, None)
 
-    def settle(self, name, line):
+    def settle(self, name, line, bill=True):
         """Record a run in the ledger, and, when its result is "evaluated",
         use one evaluation of the account: the allowance first, then the
         credit that expires soonest. Returns (charge, balance); charge is
@@ -225,7 +393,7 @@ class Accounts:
             now = self.clock()
             charge = None
             acct = data["accounts"].get(name)
-            if line["result"] == "evaluated" and acct is not None:
+            if bill and line["result"] == "evaluated" and acct is not None:
                 month = self.month(now)
                 if acct.get("usage", {}).get(month, 0) < self.allowance(acct):
                     acct.setdefault("usage", {})[month] = acct["usage"].get(month, 0) + 1
@@ -293,7 +461,7 @@ class Accounts:
         with self.locked():
             data = self.read()
             now = self.clock()
-            acct = data["accounts"].setdefault(name, new_account())
+            acct = data["accounts"].setdefault(name, new_account(0, self.default_retention))
             lines = fn(acct, data, now)
             self.write(data)
             for line in lines:
@@ -416,7 +584,9 @@ def usage(ledger, month):
 
 def from_config(cfg):
     ledger = Ledger(cfg.data_dir, cfg.ledger_retention_days)
-    return Accounts(cfg.data_dir, ledger, cfg.users_file, cfg.billing_utc_offset)
+    return Accounts(cfg.data_dir, ledger, cfg.users_file, cfg.billing_utc_offset,
+                    beta_credits=cfg.beta_credits, retention_days=cfg.retention_days,
+                    billing=cfg.billing)
 
 
 def _show(accounts, name):
@@ -441,6 +611,9 @@ def _show(accounts, name):
         for sub, s in sorted(acct.get("fastspring", {}).get("subscriptions", {}).items()):
             print("  subscription %s: %s, %s, %d a month"
                   % (sub, s.get("product"), s.get("state"), s.get("monthlyAllowance", 0)))
+        print("  company %r, country %s, retention %s days, screening %s"
+              % (acct.get("company", ""), acct.get("country", "JP"),
+                 acct.get("retentionDays"), acct.get("screening")))
 
 
 def main(argv=None):
@@ -483,6 +656,9 @@ def main(argv=None):
                 print("%s  %s  %s" % (t["id"], t["created"], t["label"]))
         elif argv[:2] == ["token", "revoke"] and len(argv) == 4:
             accounts.revoke_token(argv[2], argv[3])
+        elif argv[:1] == ["screen"] and len(argv) == 7:
+            accounts.record_screening(argv[1], argv[2], argv[3], argv[4], argv[5], argv[6])
+            print("screening recorded for %s: %s" % (argv[1], accounts.read()["accounts"][argv[1]]["screening"]))
         elif argv[:1] == ["usage"] and len(argv) == 2:
             print(json.dumps(usage(accounts.ledger, argv[1]), indent=1, sort_keys=True))
         else:

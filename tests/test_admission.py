@@ -69,7 +69,7 @@ class PerAccountTests(AdmissionCase):
         self.assertTrue(self.blocking.started.acquire(timeout=10))
         (status, headers, data), took = self.timed(NAME)
         self.assertEqual(status, 429, data)
-        self.assertEqual((data["result"], headers["Retry-After"]), ("busy", "10"))
+        self.assertEqual((data["result"], headers["Retry-After"]), ("limit", "10"))
         self.assertLess(took, 2)
         # Another account runs meanwhile.
         t2, out2 = self.in_thread("other")
@@ -95,7 +95,7 @@ class QueueTests(AdmissionCase):
             time.sleep(0.02)
         (status, headers, data), took = self.timed("third")
         self.assertEqual(status, 503, data)
-        self.assertEqual(data["result"], "busy")
+        self.assertEqual(data["result"], "limit")
         self.assertIn("queue is full", data["error"])
         self.assertEqual(headers["Retry-After"], "10")
         self.assertLess(took, 2)
@@ -141,7 +141,7 @@ class WaitTests(AdmissionCase):
         t1, _ = self.in_thread(NAME)
         self.assertTrue(self.blocking.started.acquire(timeout=10))
         (status, headers, data), took = self.timed("other")
-        self.assertEqual((status, data["result"]), (503, "busy"))
+        self.assertEqual((status, data["result"]), (503, "limit"))
         self.assertIn("no run slot was free for 1 s", data["error"])
         self.assertGreaterEqual(took, 0.9)
         self.assertLess(took, 5)
@@ -186,7 +186,7 @@ class BeforeLoginTests(ServerCase):
                                                  {"name": "nobody", "password": "wrong"})
             go.set()
             t.join(10)
-        self.assertEqual((status, data["result"]), (503, "busy"))
+        self.assertEqual((status, data["result"]), (503, "limit"))
         self.assertEqual(headers["Retry-After"], "10")
         self.assertEqual(out["r"][0], 200)
 
@@ -208,7 +208,7 @@ class ConnectionCapTests(ServerCase):
         sock.close()
         self.assertTrue(reply.startswith(b"HTTP/1.0 503"), reply)
         self.assertIn(b"Retry-After: 10", reply)
-        self.assertEqual(json.loads(reply.split(b"\r\n\r\n", 1)[1])["result"], "busy")
+        self.assertEqual(json.loads(reply.split(b"\r\n\r\n", 1)[1])["result"], "limit")
         for s in idle:
             s.sendall(b"Host: x\r\n\r\n")
             self.assertTrue(s.recv(100).startswith(b"HTTP/1.0 200"))
@@ -236,7 +236,7 @@ class RunQueueTests(unittest.TestCase):
         q.stop()
         with self.assertRaises(runs.Refused) as cm:
             q.admit("a")
-        self.assertEqual(cm.exception.result, "infrastructure")
+        self.assertEqual(cm.exception.result, "infra_failure")
 
 
 if __name__ == "__main__":

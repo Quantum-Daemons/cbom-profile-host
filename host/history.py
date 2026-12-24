@@ -22,7 +22,8 @@ DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TOOL = re.compile(r"^[a-z0-9_]+\.py$")
 COUNT_KEY = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 REQUEST_ID = re.compile(r"^r[0-9a-f]{24}$")
-RESULTS = ("evaluated", "input_refused", "tool_error", "limit", "infrastructure")
+PRODUCT_ID = re.compile(r"^[0-9a-f]{16}$")
+RESULTS = ("evaluated", "input_rejected", "tool_error", "limit", "infra_failure")
 
 
 def today_utc():
@@ -66,14 +67,17 @@ def clean_entry(entry):
         kept["result"] = entry["result"]
     if isinstance(entry.get("requestId"), str) and REQUEST_ID.match(entry["requestId"]):
         kept["requestId"] = entry["requestId"]
+    if isinstance(entry.get("productId"), str) and PRODUCT_ID.match(entry["productId"]):
+        kept["productId"] = entry["productId"]
     kept["steps"] = steps
     return kept
 
 
 class History:
-    def __init__(self, data_dir, retention_days):
+    def __init__(self, data_dir, retention_days, retention_getter=None):
         self.dir = os.path.join(data_dir, "history")
         self.retention_days = retention_days
+        self.retention_getter = retention_getter
         self.lock = threading.Lock()
 
     def _path(self, name):
@@ -126,10 +130,42 @@ class History:
                 os.unlink(path)
         return count
 
-    def purge(self, today=None):
+    def delete_one(self, name, index):
+        path = self._path(name)
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+            raise ValueError("index must be a non-negative integer")
+        with self.lock:
+            entries = self._read(path)
+            if index >= len(entries):
+                return False
+            del entries[index]
+            self._write(path, entries)
+            return True
+
+    def page(self, name, page=0, per_page=100, date=None):
+        entries = self.list(name)
+        if date is not None:
+            entries = [e for e in entries if e.get("date") == date]
+        total = len(entries)
+        start = page * per_page
+        return {"entries": entries[start:start + per_page], "total": total,
+                "page": page, "perPage": per_page,
+                "pages": (total + per_page - 1) // per_page}
+
+    def daily(self, name):
+        counts = {}
+        for entry in self.list(name):
+            day = entry.get("date")
+            if isinstance(day, str):
+                counts[day] = counts.get(day, 0) + 1
+        return [{"date": day, "entries": counts[day]} for day in sorted(counts)]
+
+    def purge(self, today=None, retention_map=None):
         """Remove entries older than the retention period. Returns how many."""
         today = today or today_utc()
-        cutoff = (today - datetime.timedelta(days=self.retention_days)).isoformat()
+        if retention_map is None and self.retention_getter is not None:
+            retention_map = self.retention_getter()
+        retention_map = retention_map or {}
         removed = 0
         if not os.path.isdir(self.dir):
             return 0
@@ -137,6 +173,13 @@ class History:
             for fname in os.listdir(self.dir):
                 if not fname.endswith(".json") or fname.startswith("."):
                     continue
+                name = fname[:-5]
+                days = retention_map.get(name, self.retention_days)
+                if not isinstance(days, int) or isinstance(days, bool) or days < 1:
+                    days = self.retention_days
+                if days > self.retention_days:
+                    days = self.retention_days
+                cutoff = (today - datetime.timedelta(days=days)).isoformat()
                 path = os.path.join(self.dir, fname)
                 entries = self._read(path)
                 kept = [e for e in entries if e.get("date", "") >= cutoff]
