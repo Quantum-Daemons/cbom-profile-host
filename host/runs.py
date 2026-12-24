@@ -3,8 +3,9 @@ account.
 
 A request is admitted first (it counts against its account's cap and takes a
 place in the queue, or is refused at once), and only then waits for a slot.
-The server reads the request's body after it holds a slot, so a request
-that waits holds no upload in memory.
+Waiting tickets are served in arrival order, so a completed account's next
+request cannot jump ahead of older waiters. The server reads the request's
+body after it holds a slot, so a request that waits holds no upload in memory.
 """
 
 import collections
@@ -43,6 +44,7 @@ class RunQueue:
         self.cond = threading.Condition()
         self.running = 0
         self.waiting = 0
+        self.queue = collections.deque()   # waiting tickets, arrival order
         self.by_account = {}      # admitted requests (waiting or running) per account
         self.stopping = False
 
@@ -65,9 +67,11 @@ class RunQueue:
             if self.running + self.waiting >= self.slots + self.max_waiting:
                 raise Refused(503, "busy: every run slot is taken and the queue is full; "
                                    "try again shortly", self.retry_after)
+            ticket = Ticket(account)
             self.by_account[account] = self.by_account.get(account, 0) + 1
             self.waiting += 1
-            return Ticket(account)
+            self.queue.append(ticket)
+            return ticket
 
     def wait(self, ticket):
         """Wait for a slot, at most wait_seconds. Raises Refused (503) when
@@ -75,22 +79,30 @@ class RunQueue:
         deadline = self.clock() + self.wait_seconds
         with self.cond:
             try:
-                while self.running >= self.slots:
+                while True:
                     if self.stopping:
                         raise self._stopping()
+                    if self.queue and self.queue[0] is ticket and self.running < self.slots:
+                        self.queue.popleft()
+                        self.waiting -= 1
+                        ticket.waiting = False
+                        self.running += 1
+                        ticket.running = True
+                        return
                     left = deadline - self.clock()
                     if left <= 0:
                         raise Refused(503, "busy: no run slot was free for %d s; try again "
                                            "shortly" % self.wait_seconds, self.retry_after)
-                    self.cond.wait(left)
-                if self.stopping:
-                    raise self._stopping()
-                self.running += 1
-                ticket.running = True
-            finally:
+                    self.cond.wait(min(left, 0.5))
+            except BaseException:
+                try:
+                    self.queue.remove(ticket)
+                except ValueError:
+                    pass
                 self._unwait(ticket)
-                if not ticket.running:
-                    self._leave(ticket)
+                self._leave(ticket)
+                self.cond.notify_all()
+                raise
 
     def release(self, ticket):
         with self.cond:
