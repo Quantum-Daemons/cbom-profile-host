@@ -77,6 +77,7 @@ async function api(method, path, body) {
 
 function show(id) {
   byId("login").hidden = id !== "login";
+  byId("invite").hidden = id !== "invite";
   byId("app").hidden = id !== "app";
 }
 
@@ -303,7 +304,21 @@ function closeConfirm() {
 
 // ------------------------------------------------------------------- start
 
+// The invite of a link /#invite=<name>.<token>. What follows "#" is never sent to the server by the browser.
+function inviteFromAddress() {
+  const m = /^#invite=([a-z0-9][a-z0-9._-]{0,31})\.([A-Za-z0-9_-]{43})$/.exec(location.hash);
+  return m && { name: m[1], token: m[2] };
+}
+
 async function start() {
+  const invite = inviteFromAddress();
+  if (invite) {
+    byId("invite-name").textContent = invite.name;
+    byId("invite-form").username.value = invite.name;
+    show("invite");
+    byId("invite-password").focus();
+    return;
+  }
   const r = await api("GET", "/api/status");
   if (r.status !== 200) { show("login"); byId("login-name").focus(); return; }
   renderStatus(r.data);
@@ -320,6 +335,20 @@ document.addEventListener("DOMContentLoaded", () => {
     const msg = byId("login-error");
     if (r.status === 200) { msg.textContent = ""; await start(); byId("main").focus(); }
     else { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); }
+  });
+
+  byId("invite-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const msg = byId("invite-error");
+    if (f.password.value !== f.again.value) { msg.textContent = "The two passwords differ."; return; }
+    const r = await api("POST", "/auth/invite", { ...inviteFromAddress(), password: f.password.value });
+    if (r.status !== 200) { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); return; }
+    f.reset();
+    msg.textContent = "";
+    history.replaceState(null, "", "/");
+    await start();
+    byId("main").focus();
   });
 
   byId("logout").addEventListener("click", async () => {
@@ -431,5 +460,6 @@ document.addEventListener("DOMContentLoaded", () => {
     byId("history-h").focus();
   });
 
+  window.addEventListener("hashchange", () => { if (inviteFromAddress()) start(); });
   start();
 });

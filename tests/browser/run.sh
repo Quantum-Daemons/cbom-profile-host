@@ -34,6 +34,8 @@ cd "$repo" || exit 1
 python3 -I -c 'import sys; sys.path.insert(0, "."); from host import users
 users.save(sys.argv[1], {"tester": users.hash_password(open(sys.argv[2]).read().strip(), n=2 ** 12)})' \
   "$work/data/users.json" "$work/password" || exit 1
+invite="#invite=guest.$(python3 -I -c 'import sys; sys.path.insert(0, "."); from host import users
+print(users.invite(sys.argv[1], "guest"))' "$work/data/users.json")" || exit 1
 
 CBOM_HOST_DATA_DIR="$work/data" CBOM_HOST_TMP_DIR="$work/tmp" CBOM_HOST_COOKIE_SECURE=0 \
   CBOM_HOST_BIND=127.0.0.1 CBOM_HOST_PORT="$port" python3 -B -m host > "$shots/server.log" 2>&1 &
@@ -58,4 +60,4 @@ if [ -z "$ready" ]; then
   exit 1
 fi
 node "$here/check.mjs" "$devtools" "http://127.0.0.1:$port" "$work/password" \
-  "$repo/tests/fixtures" "$shots" "$repo/submodules/pkic-cbom/tests/fixtures/scanner"
+  "$repo/tests/fixtures" "$shots" "$repo/submodules/pkic-cbom/tests/fixtures/scanner" "$invite"

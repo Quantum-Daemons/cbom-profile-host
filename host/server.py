@@ -5,6 +5,8 @@
     GET    /readyz           200 when a run would run as promised, else 503
                              (host/readiness.py)
     POST   /auth/login       {"name", "password"} -> session cookie
+    POST   /auth/invite      {"name", "token", "password"}: set the password
+                             with a one-time invite -> session cookie
     POST   /auth/logout
     GET    /api/status       tool commit, tool files, sandbox, limits, billing
     POST   /api/evaluate     {"cbom": <base64>, "answers": <base64> | null};
@@ -313,6 +315,9 @@ class App:
         if path == "/auth/login":
             self._require(method, "POST", environ)
             return self.login(environ)
+        if path == "/auth/invite":
+            self._require(method, "POST", environ)
+            return self.accept_invite(environ)
         if path == "/auth/logout":
             self._require(method, "POST", environ)
             token = self._token(environ)
@@ -631,6 +636,20 @@ class App:
         if not ok:
             self.throttle.failed(name)
             raise HTTPError(401, "wrong name or password")
+        return self._logged_in(name)
+
+    def accept_invite(self, environ):
+        body = self._body(environ, 4096)
+        name, token, password = body.get("name"), body.get("token"), body.get("password")
+        if not (isinstance(password, str) and users.MIN_PASSWORD <= len(password) <= 1024):
+            raise HTTPError(422, "a password has at least %d characters" % users.MIN_PASSWORD, "input_rejected")
+        if not (isinstance(name, str) and isinstance(token, str) and users.NAME_RE.match(name)
+                and users.accept(self.cfg.users_file, name, token, password)):
+            raise HTTPError(401, "this link has been used or has ended; ask for a new one")
+        self.sessions.drop_account(name)
+        return self._logged_in(name)
+
+    def _logged_in(self, name):
         self.throttle.succeeded(name)
         self.accounts.ensure(name)
         token = self.sessions.create(name)

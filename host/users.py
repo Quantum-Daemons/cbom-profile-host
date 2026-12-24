@@ -1,12 +1,14 @@
 """Invited users: a JSON file of scrypt password hashes, and its command line.
 
+    python -m host.users invite <name>   print a one-time link to set a password with
     python -m host.users add <name>      prompt for a password and add or replace
     python -m host.users remove <name>
     python -m host.users list
 
 The file is read at each login, so a user added here can log in without a
 restart. The hash is for logging in only; nothing a user uploads is hashed
-here.
+here. An invite is kept as the SHA-256 of its token and the time it ends; the
+token itself is only in the link.
 """
 
 import base64
@@ -19,12 +21,19 @@ import re
 import secrets
 import sys
 import tempfile
+import threading
+import time
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 SCRYPT_DEFAULT = {"n": 2 ** 15, "r": 8, "p": 1}
 DKLEN = 32
 MAXMEM = 128 * 1024 * 1024
 MIN_PASSWORD = 12
+INVITE_SECONDS = 72 * 3600
+# One request at a time turns an invite into a password, so a link works once.
+# shortcut: it does not cover this file's command line, run by hand while the service writes; add a file lock if both
+# become routine.
+_LOCK = threading.Lock()
 FORMAT = "cbom-profile-host.users"
 
 
@@ -87,10 +96,39 @@ def check(path, name, password):
     """True when the name is invited and the password matches."""
     users = load(path)
     record = users.get(name) if isinstance(name, str) else None
-    if record is None:
+    if record is None or "scrypt" not in record:
         verify(_DUMMY, password)
         return False
     return verify(record, password)
+
+
+def _token_hash(token):
+    return hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+
+
+def invite(path, name, now=None):
+    """A new token for name, replacing any earlier one. A password the name already has works until the token is used."""
+    now = time.time() if now is None else now
+    token = secrets.token_urlsafe(32)
+    users = load(path)
+    users[name] = {**users.get(name, {}),
+                   "invite": {"sha256": _token_hash(token), "expires": int(now) + INVITE_SECONDS}}
+    save(path, users)
+    return token
+
+
+def accept(path, name, token, password, now=None):
+    """Set name's password if token is its invite and has not ended; the invite is gone after that."""
+    now = time.time() if now is None else now
+    with _LOCK:
+        users = load(path)
+        found = users.get(name, {}).get("invite")
+        if (found is None or not hmac.compare_digest(found["sha256"], _token_hash(token))
+                or now >= found["expires"]):
+            return False
+        users[name] = hash_password(password)
+        save(path, users)
+        return True
 
 
 def main(argv=None):
@@ -102,7 +140,7 @@ def main(argv=None):
         for name in sorted(load(path)):
             print(name)
         return 0
-    if len(argv) != 2 or argv[0] not in ("add", "remove"):
+    if len(argv) != 2 or argv[0] not in ("invite", "add", "remove"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
     command, name = argv
@@ -115,6 +153,11 @@ def main(argv=None):
             print("no such user: %s" % name, file=sys.stderr)
             return 1
         save(path, users)
+        return 0
+    if command == "invite":
+        print("Append this to the service's address, and send it to %s only. It works once, for %d hours:"
+              % (name, INVITE_SECONDS // 3600))
+        print("/#invite=%s.%s" % (name, invite(path, name)))
         return 0
     first = getpass.getpass("Password for %s: " % name)
     if len(first) < MIN_PASSWORD:
