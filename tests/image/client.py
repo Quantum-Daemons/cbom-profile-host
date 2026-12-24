@@ -63,7 +63,8 @@ def main(base, password_file, repo):
     status, r = call("POST", "/api/evaluate",
                      {"cbom": b64("tests", "fixtures", "tls-lab-x25519.cdx-1.7.json"),
                       "answers": None})
-    check("a CBOM alone", status == 200 and r.get("result") == "evaluated"
+    check("a CBOM alone is unassessable", status == 200
+          and r.get("result") == "input_rejected" and r.get("unassessable") is True
           and [x["tool"] for x in r["steps"]] ==
           ["cdx17_to_20.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"],
           status)
@@ -108,8 +109,8 @@ def main(base, password_file, repo):
     check("the history has four entries, three with the answers' SHA-256",
           len(entries) == 4 and sum("answersSha256" in e for e in entries) == 3, len(entries))
     check("each entry has its result type",
-          [e.get("result") for e in entries] == ["evaluated", "evaluated", "input_rejected",
-                                                 "input_rejected"],
+          [e.get("result") for e in entries] == ["input_rejected", "evaluated",
+                                                 "input_rejected", "input_rejected"],
           [e.get("result") for e in entries])
     status, d = call("DELETE", "/api/history")
     check("the history is deleted", status == 200 and d.get("deleted") == 4, d)

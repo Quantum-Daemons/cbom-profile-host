@@ -121,7 +121,11 @@ echo "webhook receiver health: $status"
 python3 -I "$here/webhook_client.py" "http://127.0.0.1:$hook_port" "$work/fs-secret" || result=1
 shown=$(docker exec "$hook" python -I -m host.accounts show tester)
 case "$shown" in
-  *"100 credits left"*) echo "PASS the order's credits are on the account once" ;;
+  *"grant fs-IMAGECHECK1-0: 100 of 100 left"*)
+    case "$shown" in
+      *"1099 credits left"*) echo "PASS the order's credits are on the account once" ;;
+      *) echo "FAIL the account shows: $shown"; result=1 ;;
+    esac ;;
   *) echo "FAIL the account shows: $shown"; result=1 ;;
 esac
 exit $result
