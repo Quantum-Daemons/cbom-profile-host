@@ -15,13 +15,17 @@ import json
 import logging
 import os
 import secrets
+import sys
 import tempfile
 import threading
 import time
 
+from . import config
+
 log = logging.getLogger("cbom-profile-host")
 
 FORMAT = "cbom-profile-host.sessions"
+QUIET_SECONDS = 300     # the file is up to two minutes behind
 SAVE_SECONDS = 60       # a later "last used" alone is written at most this often
 
 
@@ -159,3 +163,28 @@ class Throttle:
     def succeeded(self, name):
         with self.lock:
             self.failures.pop(name, None)
+
+
+def main():
+    """Who is logged in, to look at before an update. Exit 1 while someone used the service in the last QUIET_SECONDS."""
+    cfg, now = config.from_env(), time.time()
+    live = load(cfg.sessions_file)
+    for key in ended(live, cfg.session_idle_seconds, cfg.session_max_seconds, now):
+        del live[key]
+    used = {}
+    for v in live.values():
+        used[v["name"]] = max(v["seen"], used.get(v["name"], 0))
+    for name, seen in sorted(used.items()):
+        print("logged in: %s, last used %d min ago" % (name, (now - seen) // 60))
+    if not used:
+        print("logged in: nobody")
+    # A check sent with an API token has no session, but it leaves an entry in the history.
+    checks = [os.path.getmtime(p) for p in glob.glob(os.path.join(glob.escape(cfg.data_dir), "history", "*"))]
+    print("last change of a history: %s" % ("%d min ago" % ((now - max(checks)) // 60) if checks else "none"))
+    quiet = now - max([*used.values(), *checks, 0]) > QUIET_SECONDS
+    print("quiet: %s" % ("yes" if quiet else "no; wait, or the check that runs now may be lost"))
+    return 0 if quiet else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

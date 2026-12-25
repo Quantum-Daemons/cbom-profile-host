@@ -391,6 +391,18 @@ the target, refuses a non-empty target, and prints what it restored; restore
 into a new or empty volume, not over the live data directory. A restore test
 is in `tests/test_stage.py` (`BackupTests`).
 
+## Before an update
+
+```
+docker exec cbom-profile-host python -m host.sessions
+```
+
+names who is logged in and when each last used the service, and says whether it
+is quiet: no session used and no check recorded for five minutes. The exit code
+is 1 while it is not, so a script can wait for it. A check
+sent with an API token shows only once it has ended. An update keeps everyone
+logged in; it can only stop a check that is running.
+
 ## Going back to an earlier image
 
 An image from before two-step login (made before 25 December 2026) reads the

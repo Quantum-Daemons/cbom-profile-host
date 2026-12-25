@@ -428,6 +428,28 @@ class RestartTests(ServerCase):
             self.restart()
             self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
 
+    def look(self):
+        """What the operator sees before an update: (exit code, text)."""
+        with mock.patch.object(sessions.config, "from_env", return_value=self.cfg), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            return sessions.main(), out.getvalue()
+
+    def test_the_look_before_an_update(self):
+        code, text = self.look()
+        self.assertEqual((code, text.count("nobody")), (0, 1))
+        self.login()
+        code, text = self.look()
+        self.assertEqual(code, 1)
+        self.assertRegex(text, "(?m)^logged in: %s, last used [01] min ago$" % NAME)
+        idle = time.time() + sessions.QUIET_SECONDS + 61
+        with mock.patch.object(sessions.time, "time", return_value=idle):
+            self.assertEqual(self.look()[0], 0)
+        self.app.sessions.drop_account(NAME)
+        self.assertEqual(self.look()[0], 0)
+        self.app.history.add(NAME, {"sha256": "a" * 64, "date": "2026-12-25", "toolCommit": "unknown", "steps": []})     # sent with a token
+        code, text = self.look()
+        self.assertEqual((code, "nobody" in text), (1, True))
+
     def test_a_background_step_that_fails_runs_again(self):
         steps = []
         def step():
