@@ -50,6 +50,7 @@ class RequestTests(Case):
                 (400, "POST", "/api/products", ["not an object"]),
                 (401, "POST", "/auth/login", {"name": "../" + NAME, "password": PASSWORD}),
                 (401, "POST", "/auth/login", {"name": 5, "password": PASSWORD}),
+                (400, "POST", "/auth/login", ["not an object"]),
                 (400, "POST", "/api/evaluate", {"cbom": cbom, "answers": None, "product": "a", "productId": "b"}),
                 (404, "POST", "/api/evaluate", {"cbom": cbom, "answers": None, "product": 5}),
                 # too long to be read at all: refused before it is decoded
