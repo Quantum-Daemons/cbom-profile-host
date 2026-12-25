@@ -148,6 +148,7 @@ for (const w of [320, 375, 1280]) {
   await viewport(w);
   await load();
   check(`login page renders at ${w}px`, await js(`!document.getElementById("login").hidden && document.getElementById("app").hidden && !!document.querySelector("#login-form button")`));
+  check(`the login page says how to get an account at ${w}px`, await js(`(() => { const t = document.getElementById("login").innerText.replace(/\\s+/g, " "); return t.includes("give your organization, your country and what you would use the service for") && t.includes("a personal link, which works once, to set your own password"); })()`));
   await noHorizontalScroll(`login at ${w}px`);
   await shot(`01-login-${w}`);
 }
