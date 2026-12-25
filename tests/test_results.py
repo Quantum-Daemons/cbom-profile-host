@@ -275,6 +275,14 @@ class ResultsThroughTheServerTests(ServerCase):
             status, _, data = self.post(json.dumps(doc).encode())
             self.assertEqual((status, data["error"]), (422, "the CBOM's %s must be a JSON object" % key))
 
+    def test_a_newer_draft_of_2_0_is_refused_and_not_misjudged(self):
+        # CycloneDX/specification#1113 renamed bom-ref to refId; the pinned tools read the draft before it.
+        asset = {"type": "cryptographic-asset", "name": "TLS"}
+        for name, status in (("refId", 422), ("bom-ref", 200)):
+            doc = {"specFormat": "CycloneDX", "specVersion": "2.0", "inventories": [{"components": [{**asset, name: "tls"}]}]}
+            got, _, data = self.post(json.dumps(doc).encode())
+            self.assertEqual((got, "refId" in str(data.get("error"))), (status, name == "refId"), data)
+
     def test_forged_text_in_a_cbom_does_not_change_the_result(self):
         # The converter prints each element whose name evidence it drops, by
         # bom-ref: here one that reads like a crash and a full disk.

@@ -469,6 +469,7 @@ const summaries = await js(`(async () => { const e = (await (await fetch("/api/h
 check("the second check of a product says what changed: only the policy, and exactly the counts that differ",
       changed.shown && changed.about.includes("The CBOM is the same, the answers file the same, your policy different, and the rules and tools the same.") &&
       summaries.length > 0 && JSON.stringify(changed.rows.slice().sort()) === JSON.stringify(summaries.slice().sort()), JSON.stringify([changed, summaries]));
+check("it says that it compares results and not the CBOMs", await js(`document.getElementById("changes-limit").checkVisibility()`));
 for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`a run with a policy at ${w}px`); await shot(`05-policy-${w}`); }
 check("the history names the product", await js(`document.querySelector("#history-table tbody tr").textContent.includes("Product: my product")`));
 await setFile("#policy-file", join(shots, "file.policy.json"));

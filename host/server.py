@@ -216,6 +216,11 @@ def _validate_cbom_shape(doc):
             for key in ("components", "services"):
                 if key in item and not isinstance(item[key], list):
                     fail("inventories[].%s" % key, "a JSON array")
+                # The tools read the 2.0 draft of 23 October 2026; read by them, a later one fails rules it meets.
+                if any(isinstance(c, dict) and "refId" in c and "bom-ref" not in c for c in item.get(key, [])):
+                    raise HTTPError(422, "this CycloneDX 2.0 file names its parts with refId, as the draft does since "
+                                    "30 October 2026; the PKI Consortium group's tools still read bom-ref. Send the "
+                                    "CBOM as CycloneDX 1.6 or 1.7", "input_rejected")
 
 
 def _no_interfaces(steps):
