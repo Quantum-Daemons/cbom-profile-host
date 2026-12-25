@@ -96,7 +96,7 @@ class StoreTests(Case):
                 lambda: self.app.history.delete_one(NAME, -1), lambda: self.app.history.delete_one(NAME, True),
                 lambda: history.clean_entry(dict(ENTRY, steps=[{"tool": "<b>"}])),
                 lambda: history.clean_entry(dict(ENTRY, policySha256="x")),
-                # "$" in a pattern lets a line break at the end through; "\\Z" does not
+                # "$" in a pattern lets a line break at the end through; "\Z" does not
                 lambda: acc.ensure(NAME + "\n"), lambda: self.app.history.list(NAME + "\n"),
                 lambda: history.clean_entry(dict(ENTRY, date="2026-12-25\n")),
                 lambda: admin.Admin(self.cfg).create({"name": bad})):
