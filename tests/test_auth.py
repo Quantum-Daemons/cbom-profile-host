@@ -2,15 +2,17 @@ import concurrent.futures
 import contextlib
 import io
 import os
+import re
 import stat
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 import helpers
 from helpers import NAME, PASSWORD, ServerCase
 
-from host import users
+from host import accounts, users
 
 API_ROUTES = [("GET", "/api/status"), ("POST", "/api/evaluate"), ("GET", "/api/history"),
               ("DELETE", "/api/history"), ("GET", "/api/unknown"), ("PUT", "/api/history")]
@@ -99,8 +101,48 @@ class LoginTests(ServerCase):
         for password in ("", "anything at all"):
             self.assertEqual(self.request("POST", "/auth/login", {"name": "new.name", "password": password})[0], 401)
         token = users.invite(path, "new.name", now=1000)
-        self.assertFalse(users.accept(path, "new.name", token, "a new long password", now=1000 + users.INVITE_SECONDS))
-        self.assertTrue(users.accept(path, "new.name", token, "a new long password", now=999 + users.INVITE_SECONDS))
+        self.assertFalse(users.accept(path, "new.name", token, "a new long password", now=1000 + 3 * 86400))
+        self.assertTrue(users.accept(path, "new.name", token, "a new long password", now=999 + 3 * 86400))
+
+    def test_the_owner_can_make_an_account_ready_and_only_the_consent_is_left(self):
+        def cli(module, *argv):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"CBOM_HOST_DATA_DIR": self.cfg.data_dir}), contextlib.redirect_stdout(out):
+                self.assertEqual(module.main(list(argv)), 0, argv)
+            return out.getvalue()
+
+        for bad in ("0", "15", "x"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(users.main(["invite", "guest", bad]), 2)
+        out = cli(users, "invite", "guest", "14")
+        self.assertIn("for 14 days", out)
+        link = re.search(r"#invite=guest\.(\S+)", out).group(1)
+        cli(accounts, "details", "guest", "Example GmbH", "Berlin", "de", "to check our own CBOMs")
+        cli(accounts, "screen", "guest", "2026-12-25", "list of 2025-09-29", "clear", "operator", "allow")
+
+        path = self.app.cfg.users_file
+        self.assertFalse(users.accept(path, "guest", link, "a new long password", now=time.time() + 14 * 86400))
+        self.assertTrue(users.accept(path, "guest", link, "a new long password", now=time.time() + 14 * 86400 - 60))
+        cookie = self.login("guest", "a new long password")
+        account = self.request("GET", "/api/account", cookie=cookie)[2]["account"]
+        self.assertEqual((account["company"], account["country"]), ("Example GmbH", "DE"))
+        ready = lambda: self.request("GET", "/api/status", cookie=cookie)[2]["account"]
+        self.assertFalse(ready()["usable"])
+        self.assertIn("terms of service are not accepted", ready()["reason"])
+        # The page sends the details with the consent; left as they are, the check of the list stands.
+        self.request("PATCH", "/api/account", {k: account[k] for k in ("company", "location", "country", "purpose")}, cookie=cookie)
+        self.request("POST", "/api/account/consent", {"version": accounts.TERMS_VERSION}, cookie=cookie)
+        self.assertTrue(ready()["usable"])
+
+        # A changed detail asks for a new check; the record of the earlier one outlives it and the account.
+        self.request("PATCH", "/api/account", {"company": "Another GmbH"}, cookie=cookie)
+        self.assertIn("no screening record", ready()["reason"])
+        cli(accounts, "screen", "guest", "2026-12-26", "list of 2025-09-29", "listed", "operator", "deny")
+        self.app.accounts.close("guest")
+        left = self.app.accounts.read()["accounts"]["guest"]
+        self.assertEqual([left[k] for k in ("company", "location", "country", "purpose", "screening")], ["", "", "", "", None])
+        self.assertEqual([(s["company"], s["country"], s["date"], s["result"], s["decision"]) for s in left["screenings"]],
+                         [("Example GmbH", "DE", "2026-12-25", "clear", "allow"), ("Another GmbH", "DE", "2026-12-26", "listed", "deny")])
 
     def test_two_uses_of_one_invite_at_once_set_one_password(self):
         path = self.app.cfg.users_file
