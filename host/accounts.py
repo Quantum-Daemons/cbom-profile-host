@@ -56,11 +56,16 @@ WMD_WORDS = ("weapon of mass destruction", "weapons of mass destruction", "wmd",
              "chemical weapon", "biological weapon", "nuclear weapon", "mass destruction")
 
 
+# Characters that show nothing although their Unicode category is not C: joiners, fillers, blanks and variation selectors.
+INVISIBLE = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
+                      + "".join(map(chr, [*range(0xfe00, 0xfe10), *range(0xe0100, 0xe01f0)])))
+
+
 def _text(value, limit):
     if not isinstance(value, str) or len(value) > limit:
         raise ValueError("not text within %d characters" % limit)
     # An invisible character would also hide a name from a search of the Foreign User List.
-    if any(unicodedata.category(c).startswith("C") for c in value if c not in "\r\n\t"):
+    if any(c in INVISIBLE or unicodedata.category(c).startswith("C") for c in value if c not in "\r\n\t"):
         raise ValueError("the text has an invisible character; type it again without copying")
     return value.strip()
 

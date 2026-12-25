@@ -84,6 +84,8 @@ async function theme(value) {
   await js(`(() => { const t = document.getElementById("theme"); t.value = "${value}"; t.dispatchEvent(new Event("change")); })()`);
 }
 async function noHorizontalScroll(label) {
+  const shown = await js(`[...document.querySelectorAll("[hidden]")].filter((e) => e.getClientRects().length).map((e) => e.tagName + "#" + e.id)`);
+  check("what is hidden is not shown: " + label, shown.length === 0, shown.join(" "));
   const r = await js(`(() => { const d = document.documentElement;
     return { sw: d.scrollWidth, cw: d.clientWidth, bw: document.body.scrollWidth,
              wide: [...document.querySelectorAll("body *")].filter(e => {
@@ -303,7 +305,9 @@ for (const [path, answersPath, starts, tools] of fixtureRuns) {
   await viewport(1280);
   await setFile("#cbom-file", path);
   await setFile("#answers-file", answersPath);
+  if (answersPath) await js(`document.getElementById("product-name").value = "my product"`);
   await js(`document.getElementById("run-form").requestSubmit()`);
+  await js(`document.getElementById("product-name").value = ""`);
   const done = await waitFor(`document.getElementById("run-status").textContent.startsWith(${JSON.stringify(starts)})`, 120000);
   const warned = await js(`!document.getElementById("report-warning").hidden`);
   check(`a run with ${file} shows the report`, done && warned === (starts === notAssessed), await js(`document.getElementById("run-status").textContent + " " + document.getElementById("run-error").textContent`));
@@ -422,6 +426,7 @@ writeFileSync(join(shots, "file.policy.json"), JSON.stringify({ ...ownPolicy, cl
 await setFile("#cbom-file", join(scannerFixtures, "source-scan-1.6.cdx.json"));
 await setFile("#answers-file", join(scannerFixtures, "answers-complete.json"));
 await setFile("#policy-file", join(shots, "own.policy.json"));
+await js(`document.getElementById("product-name").value = "my product"`);
 await js(`document.getElementById("run-form").requestSubmit()`);
 const byOwn = await waitFor(`document.getElementById("report-findings").textContent.includes("By your own policy, on ")`, 120000);
 await waitFor(`document.querySelectorAll("#history-table tbody tr").length === ${n + 1}`, 10000);
@@ -430,13 +435,29 @@ const own = await js(`({ statuses: [...document.querySelectorAll("#report-findin
 check("a run with the user's own policy says so, judges by it and keeps its SHA-256",
       byOwn && own.head && own.statuses.includes("disallowed") && !own.statuses.includes("deprecated") && /Your policy [0-9a-f]{12}…[0-9a-f]{64}/.test(own.files), JSON.stringify(own));
 n += 1;
+const changed = await js(`({ about: document.getElementById("changes-about").textContent, shown: !document.getElementById("report-changes").hidden,
+  rows: [...document.querySelectorAll("#changes-table tbody tr")].map((r) => [...r.cells].map((c) => c.textContent)) })`);
+const summaries = await js(`(async () => { const e = (await (await fetch("/api/history")).json()).entries.filter((x) => x.productId && x.result === "evaluated").slice(-2);
+  const s = e.map((x) => x.steps.find((y) => y.summary).summary);
+  return [...new Set(s.flatMap(Object.keys))].filter((k) => (s[0][k] || 0) !== (s[1][k] || 0)).map((k) => [k, String(s[0][k] || 0), String(s[1][k] || 0)]); })()`);
+check("the second check of a product says what changed: only the policy, and exactly the counts that differ",
+      changed.shown && changed.about.includes("The CBOM is the same, the answers file the same, your policy different, and the rules and tools the same.") &&
+      summaries.length > 0 && JSON.stringify(changed.rows.slice().sort()) === JSON.stringify(summaries.slice().sort()), JSON.stringify([changed, summaries]));
 for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`a run with a policy at ${w}px`); await shot(`05-policy-${w}`); }
+check("the history names the product", await js(`document.querySelector("#history-table tbody tr").textContent.includes("Product: my product")`));
 await setFile("#policy-file", join(shots, "file.policy.json"));
 await js(`document.getElementById("run-form").requestSubmit()`);
 check("a policy that names a file of its own is refused, with the reason",
       await waitFor(`document.getElementById("run-error").textContent.includes("classificationSource must be the one")`, 20000),
       await js(`document.getElementById("run-error").textContent`));
 await setFile("#policy-file", null);
+await js(`document.getElementById("product-name").value = ""`);
+await view("account");
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the Account tab with a product at ${w}px`); }
+check("the Account tab lists the product once", await js(`[...document.querySelectorAll("#products-table tbody tr")].map((r) => r.cells[0].textContent).join()`) === "my product");
+await js(`document.querySelector("#products-table button").click()`);
+check("and deletes its name, also from the history", await waitFor(`document.getElementById("products-section").hidden && !document.getElementById("history-table").textContent.includes("my product")`, 5000));
+await view("check");
 
 // Keyboard on the application: walk through it and check every focus ring.
 for (const name of ["check", "history", "guide", "account"]) {
