@@ -125,7 +125,7 @@ def from_env(env=None):
         max_cbom_bytes=max_cbom,
         max_answers_bytes=max_answers,
         # The body carries both files base64-encoded (4/3) inside a JSON object.
-        max_body_bytes=(max_cbom + max_answers) * 4 // 3 + 64 * 1024,
+        max_body_bytes=(max_cbom + 2 * max_answers) * 4 // 3 + 64 * 1024,  # answers and a policy
         max_parallel_runs=max_parallel,
         min_free_data_bytes=_int(env, "CBOM_HOST_MIN_FREE_DATA_BYTES", 32 * MIB, minimum=0),
         max_json_depth=_int(env, "CBOM_HOST_MAX_JSON_DEPTH", 512, minimum=0),

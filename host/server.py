@@ -9,7 +9,8 @@
                              with a one-time invite -> session cookie
     POST   /auth/logout
     GET    /api/status       tool commit, tool files, sandbox, limits, billing
-    POST   /api/evaluate     {"cbom": <base64>, "answers": <base64> | null};
+    POST   /api/evaluate     {"cbom": <base64>, "answers": <base64> | null,
+                             "policy": <base64> | null};
                              optional header Idempotency-Key
     GET    /api/history      this user's history
     DELETE /api/history      delete this user's history (a session only)
@@ -60,7 +61,7 @@ import traceback
 from . import accounts as accounts_mod
 from . import config as config_mod
 from . import history as history_mod
-from . import httpd, idempotency, products as products_mod, tools, users
+from . import httpd, idempotency, policies, products as products_mod, tools, users
 from . import legal as legal_mod
 from .ledger import Ledger, iso, utc_now
 from .readiness import Readiness
@@ -76,6 +77,8 @@ PAGES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/static/icon.svg": ("icon.svg", "image/svg+xml; charset=utf-8"),
          "/static/theme.js": ("theme.js", "text/javascript; charset=utf-8")}
 SPEC_VERSIONS = ("1.6", "1.7", "2.0")
+UPLOAD = {"cbom", "answers", "policy", "product", "productId"}
+UPLOAD_SHAPE = "send {\"cbom\": ..., \"answers\": ... or null, \"policy\": ... or null}"
 CSP = "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 COMMON_HEADERS = [
     ("Content-Security-Policy", CSP),
@@ -760,10 +763,10 @@ class App:
         return raw
 
     def _upload(self, body):
-        """The CBOM's bytes and specVersion and the answers file's bytes (or
-        None), each checked as before any tool runs."""
-        if set(body) - {"cbom", "answers", "product", "productId"} or "cbom" not in body:
-            raise HTTPError(400, "send {\"cbom\": ..., \"answers\": ... or null}", "input_rejected")
+        """The CBOM's bytes and specVersion and the bytes of the answers file
+        and the policy (or None), each checked before any tool runs."""
+        if set(body) - UPLOAD or "cbom" not in body:
+            raise HTTPError(400, UPLOAD_SHAPE, "input_rejected")
         product_id = None
         pfield = None
         for field in ("product", "productId"):
@@ -789,7 +792,14 @@ class App:
         if body.get("answers") is not None:
             answers_raw, _ = self._decode(body["answers"], self.cfg.max_answers_bytes,
                                           "the answers file", strict=True)
-        return cbom_raw, spec, answers_raw, product_id
+        policy_raw = None
+        if body.get("policy") is not None:
+            policy_raw, policy = self._decode(body["policy"], self.cfg.max_answers_bytes, "the policy", strict=True)
+            try:
+                policies.check(policy, self.toolset.path(tools.POLICY))
+            except ValueError as exc:
+                raise HTTPError(422, "the policy: %s" % exc, "input_rejected") from None
+        return cbom_raw, spec, answers_raw, policy_raw, product_id
 
     def _busy(self, refused):
         return HTTPError(refused.status, refused.message, refused.result, refused.retry_after)
@@ -836,18 +846,18 @@ class App:
 
     def _replay(self, first, body):
         """The answer to a retry: the first request's summary, nothing run."""
-        if set(body) - {"cbom", "answers", "product", "productId"} or "cbom" not in body:
-            raise HTTPError(400, "send {\"cbom\": ..., \"answers\": ... or null}", "input_rejected")
-        cbom = _sha256(self._raw(body["cbom"], self.cfg.max_cbom_bytes, "the CBOM"))
-        answers = (_sha256(self._raw(body["answers"], self.cfg.max_answers_bytes,
-                                     "the answers file"))
-                   if body.get("answers") is not None else None)
-        if "sha256" in first and (first["sha256"], first.get("answersSha256")) != (cbom, answers):
+        if set(body) - UPLOAD or "cbom" not in body:
+            raise HTTPError(400, UPLOAD_SHAPE, "input_rejected")
+        sent = [_sha256(self._raw(body[f], limit, what)) if f == "cbom" or body.get(f) is not None else None
+                for f, limit, what in (("cbom", self.cfg.max_cbom_bytes, "the CBOM"),
+                                       ("answers", self.cfg.max_answers_bytes, "the answers file"),
+                                       ("policy", self.cfg.max_answers_bytes, "the policy"))]
+        if "sha256" in first and [first.get(k) for k in ("sha256", "answersSha256", "policySha256")] != sent:
             raise HTTPError(422, "this Idempotency-Key was used for a different upload in the "
                                  "last %d hours" % self.cfg.idempotency_hours, "input_rejected")
         out = {"result": first["result"], "replayed": True, "requestId": first["request"],
                "at": first["at"]}
-        for k in ("sha256", "answersSha256", "history"):
+        for k in ("sha256", "answersSha256", "policySha256", "history"):
             if k in first:
                 out[k] = first[k]
         if first["result"] != tools.EVALUATED:
@@ -873,27 +883,29 @@ class App:
             except Refused as refused:
                 raise self._busy(refused) from None
             # Only now, holding a run slot, is the upload read.
-            cbom_raw, spec, answers_raw, product_id = self._upload(
+            cbom_raw, spec, answers_raw, policy_raw, product_id = self._upload(
                 self._read(environ, length, "input_rejected"))
             if product_id is not None and self.products.get(name, product_id) is None:
                 raise HTTPError(404, "no such product for this account", "input_rejected")
             sha = {"sha256": _sha256(cbom_raw)}
             if answers_raw is not None:
                 sha["answersSha256"] = _sha256(answers_raw)
+            if policy_raw is not None:
+                sha["policySha256"] = _sha256(policy_raw)
             if product_id is not None:
                 sha["productId"] = product_id
             if key is not None and any(v in key.lower() for v in sha.values()):
                 raise HTTPError(400, "the Idempotency-Key must not hold the SHA-256 of an "
                                      "upload: the key is kept in the billing ledger", "input_rejected")
             fingerprint = _sha256(cbom_raw + b"\0" + (answers_raw or b"")
-                                  + b"\0" + self.toolset.commit.encode("utf-8"))
+                                  + b"\0" + (policy_raw or b"") + b"\0" + self.toolset.commit.encode("utf-8"))
             duplicate = self.recent.duplicate(name, fingerprint)
             if duplicate:
                 self.accounts.release(name)
                 reserved = None
             date = history_mod.today_utc().isoformat()
-            steps, abandoned = self._pipeline(environ, cbom_raw, answers_raw, spec, date)
-            del cbom_raw, answers_raw
+            steps, abandoned = self._pipeline(environ, cbom_raw, answers_raw, policy_raw, spec, date)
+            del cbom_raw, answers_raw, policy_raw
             if abandoned:
                 log.info("evaluation %s: client disconnected, run abandoned", request_id)
                 return _json(503, {"error": "client disconnected; the run was not counted",
@@ -912,7 +924,7 @@ class App:
             if reserved is not None:
                 self.accounts.release(reserved)
 
-    def _pipeline(self, environ, cbom_raw, answers_raw, spec, date):
+    def _pipeline(self, environ, cbom_raw, answers_raw, policy_raw, spec, date):
         """Run the tools in a worker so a client disconnect can stop them."""
         done = threading.Event()
         state = {}
@@ -923,7 +935,7 @@ class App:
             try:
                 state["steps"] = tools.run_pipeline(
                     self.toolset, self.sandbox, cbom_raw, spec, answers_raw, date,
-                    self.cfg.step_timeout_seconds, self.cfg.tmp_dir or None)
+                    self.cfg.step_timeout_seconds, self.cfg.tmp_dir or None, policy_raw)
             except BaseException as exc:
                 state["exc"] = exc
             finally:

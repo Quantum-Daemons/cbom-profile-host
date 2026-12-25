@@ -101,6 +101,11 @@
         <div><button id="answers-start" type="button" class="secondary">Start an answers file from the CBOM</button></div>
         <p id="answers-status" class="hint" role="status"></p>
       </div>
+      <div class="field box">
+        <label for="policy-file">Your own policy (optional)</label>
+        <p id="policy-note" class="hint"></p>
+        <input id="policy-file" name="policy" type="file" accept=".json,application/json" aria-describedby="policy-note">
+      </div>
       <div class="wide"><button id="run-button" type="submit" class="primary">Run the check</button></div>
     </form>
     <p id="run-status" role="status"></p>
@@ -210,7 +215,7 @@
   <section aria-labelledby="kept-h">
     <h2 id="kept-h">What is kept</h2>
     <dl class="kv">
-      <dt>Your CBOM and answers file</dt><dd>Deleted after the run.</dd>
+      <dt>Your CBOM, answers file and policy</dt><dd>Deleted after the run.</dd>
       <dt>The report</dt><dd>Not kept. Download the parts you need before you leave the page.</dd>
       <dt>Your history</dt><dd>The SHA-256 of each file, the date, the rules version, the result, and each step's
         exit status and counts. You can delete it.</dd>
@@ -232,8 +237,9 @@
       <dt>Not assessed</dt><dd>The CBOM declares no interfaces, so there was nothing to assess.</dd>
     </dl>
     <h3>Evaluating the algorithm policy</h3>
-    <p>The policy is an example by the working group. It applies the schedule of NIST IR 8547 to the algorithms your
-      CBOM names, on the day of the run.</p>
+    <p>Unless you send your own, the policy is an example by the working group. It applies the schedule of NIST IR 8547
+      to the algorithms your CBOM names, on the day of the run. In your own you can set earlier dates, or refuse an
+      algorithm, and it is yours: we do not check that it is right.</p>
     <dl class="kv">
       <dt>acceptable</dt><dd>The schedule does not restrict this algorithm on the day of the run.</dd>
       <dt>deprecated, disallowed</dt><dd>The schedule gives it this status on the day of the run.</dd>

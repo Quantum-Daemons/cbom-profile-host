@@ -11,7 +11,8 @@
 # that scanner_to_profile.py takes, two that it refuses) and a CBOM a tool
 # crashes on. Afterwards it checks that the container's /tmp is empty, that
 # `docker stop` ends it promptly with exit 0 (it handles SIGTERM), and that
-# the image holds no TEA reader. Then it starts the payment-notification
+# the image holds no TEA reader. Before the stop it makes and restores a copy
+# with deploy/backup.sh. Then it starts the payment-notification
 # receiver from the same image, on the same data volume with a secret of its
 # own, and tests/image/webhook_client.py posts synthetic signed events to it.
 # It prints the containers' logs and removes the containers and volumes.
@@ -67,6 +68,25 @@ if [ "$left" = 0 ]; then
 else
   echo "FAIL the container's /tmp holds $left entries"
   result=1
+fi
+
+# The host's daily copy (deploy/backup.sh): it restores to what the service holds, and an old copy goes only after a new one is made.
+mkdir -p "$work/copies" && touch -d "15 days ago" "$work/copies/cbom-profile-host-old.tar.gz"
+copy=$(sh "$repo/deploy/backup.sh" "$id" "$work/copies" 14) || result=1
+(cd "$repo" && python3 -B -m host.backup restore "$copy" "$work/restored") || result=1
+if docker exec "$id" cat /data/accounts.json | cmp -s - "$work/restored/accounts.json" && [ -s "$work/restored/users.json" ] &&
+   [ "$(stat -c %a "$copy")" = 600 ] && [ "$(ls -A "$work/copies" | wc -l)" = 1 ]; then
+  echo "PASS deploy/backup.sh makes a private copy that restores, and removes one older than 14 days"
+else
+  echo "FAIL deploy/backup.sh: $(ls -lA "$work/copies" "$work/restored" 2>&1)"
+  result=1
+fi
+touch -d "15 days ago" "$work/copies/cbom-profile-host-old.tar.gz"
+if sh "$repo/deploy/backup.sh" no-such-container "$work/copies" 14 2> /dev/null || [ ! -e "$work/copies/cbom-profile-host-old.tar.gz" ]; then
+  echo "FAIL a copy that could not be made removed an old one, or passed"
+  result=1
+else
+  echo "PASS a copy that cannot be made fails and removes nothing"
 fi
 
 start=$(date +%s)

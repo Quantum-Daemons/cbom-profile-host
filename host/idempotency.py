@@ -34,8 +34,8 @@ from .users import NAME_RE
 
 KEY_RE = re.compile(r"^[\x21\x23-\x5b\x5d-\x7e]{1,128}$")
 FINAL = ("evaluated", "input_rejected", "tool_error", "limit")
-KEPT = {"key", "request", "at", "status", "result", "sha256", "answersSha256", "history"}
-FINDINGS = ("sha256", "answersSha256", "history")
+KEPT = {"key", "request", "at", "status", "result", "sha256", "answersSha256", "policySha256", "history"}
+FINDINGS = ("sha256", "answersSha256", "policySha256", "history")
 
 
 class InProgress(Exception):
