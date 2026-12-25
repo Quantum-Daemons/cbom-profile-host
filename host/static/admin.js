@@ -75,7 +75,7 @@ function showLink(made) {
 }
 
 const day = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-const loginText = (a) => (a.password ? "Password set" : a.inviteEnds ? "Link open" : "Link ended, no password") +
+const loginText = (a) => (a.password ? (a.twoStep ? "Password and two-step login set" : "Password set") : a.inviteEnds ? "Link open" : "Link ended, no password") +
   (a.password && a.inviteEnds ? "; a new link is open" : "") +
   (a.inviteEnds ? " until " + day(new Date(a.inviteEnds * 1000)) : "");
 const checksText = (a) => a.checks ? a.checks + ", last on " + a.lastCheck : "None yet";

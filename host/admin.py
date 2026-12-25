@@ -155,7 +155,7 @@ class Admin:
             entries = self.history.list(name)
             rows.append({
                 "name": name, **{k: acct.get(k, "") for k in DETAILS},
-                "password": "scrypt" in records[name],
+                "password": "scrypt" in records[name], "twoStep": "totp" in records[name],
                 "inviteEnds": invited["expires"] if invited and invited["expires"] > now else None,
                 "termsAccepted": acct.get("consentedAt") if acct.get("termsVersion") == legal.TERMS_VERSION else None,
                 "needsCheck": accounts_mod.needs_check(acct), "screening": acct.get("screening"), "usable": ok, "reason": why,

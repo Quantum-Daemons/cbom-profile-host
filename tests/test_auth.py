@@ -1,3 +1,4 @@
+import base64
 import concurrent.futures
 import contextlib
 import io
@@ -6,6 +7,7 @@ import re
 import stat
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -223,6 +225,75 @@ class LoginTests(ServerCase):
         for needle in (".py", "host/", "/usr", "unshare", "Landlock", "cbom-profile-host"):
             with self.subTest(needle=needle):
                 self.assertNotIn(needle, page)
+
+
+class TwoStepTests(ServerCase):
+    sandbox_factory = staticmethod(lambda: helpers.FakeSandbox())
+
+    def setUp(self):
+        super().setUp()
+        clock = mock.patch.object(users, "time", types.SimpleNamespace(time=lambda: 1.8e9))    # no step ends in a test
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def test_the_codes_are_those_of_rfc_6238(self):
+        secret = base64.b32encode(b"12345678901234567890").decode()      # appendix B, SHA-1; the last six of its eight digits
+        for seconds, digits in ((59, "94287082"), (1111111109, "07081804"), (1111111111, "14050471"),
+                                (1234567890, "89005924"), (2000000000, "69279037"), (20000000000, "65353130")):
+            self.assertEqual(users.totp(secret, seconds // 30), digits[2:])
+
+    def code(self, secret, off=0):
+        return users.totp(secret, int(1.8e9) // 30 + off)
+
+    def turn_on(self):
+        cookie = self.login()
+        path = "/api/account/two-step/"
+        self.assertEqual(self.request("POST", path + "start", {"current": "wrong password here"}, cookie=cookie)[0], 401)
+        secret = self.request("POST", path + "start", {"current": PASSWORD}, cookie=cookie)[2]["secret"]
+        self.assertEqual(self.request("GET", "/api/account", cookie=cookie)[2]["twoStep"], False)
+        status, headers, _ = self.request("POST", path + "confirm", {"code": self.code(secret, -1)}, cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)    # the other sessions end
+        return secret, headers["Set-Cookie"].split(";", 1)[0]
+
+    def log_in(self, **more):
+        return self.request("POST", "/auth/login", {"name": NAME, "password": PASSWORD, **more})
+
+    def test_a_login_needs_password_and_code_and_a_code_works_once(self):
+        secret, _ = self.turn_on()
+        status, headers, data = self.log_in()
+        self.assertEqual((status, data["needsCode"], headers["Set-Cookie"]), (401, True, None))
+        self.assertEqual(self.log_in(code=self.code(secret, -1))[0], 401)       # used to turn it on
+        self.assertEqual(self.log_in(code=self.code(secret, -5))[0], 401)
+        code = self.code(secret)
+        self.assertNotIn("needsCode", self.request("POST", "/auth/login", {"name": NAME, "password": "no", "code": code})[2])
+        self.assertEqual(self.log_in(code=code)[0], 200)
+        self.assertEqual(self.log_in(code=code)[0], 401)
+
+    def test_wrong_codes_are_limited_like_wrong_passwords(self):
+        secret, _ = self.turn_on()
+        for _ in range(5):
+            self.assertEqual(self.log_in(code="00000x")[0], 401)
+        self.assertEqual(self.log_in(code=self.code(secret))[0], 429)
+
+    def test_a_new_password_keeps_it_and_a_new_link_turns_it_off(self):
+        secret, cookie = self.turn_on()
+        self.assertEqual(self.request("POST", "/api/account/password", {"current": PASSWORD, "new": "another long password"}, cookie=cookie)[0], 200)
+        self.assertTrue(users.two_step(self.cfg.users_file, NAME))
+        token = users.invite(self.cfg.users_file, NAME)
+        self.assertTrue(users.two_step(self.cfg.users_file, NAME))
+        self.assertEqual(self.request("POST", "/auth/invite", {"name": NAME, "token": token, "password": PASSWORD})[0], 200)
+        self.assertEqual(self.log_in()[0], 200)
+
+    def test_turning_it_off_needs_both(self):
+        secret, cookie = self.turn_on()
+        path = "/api/account/two-step/"
+        self.assertEqual(self.request("POST", path + "start", {"current": PASSWORD}, cookie=cookie)[0], 422)
+        self.assertEqual(self.request("POST", path + "stop", {"current": PASSWORD, "code": "00000x"}, cookie=cookie)[0], 401)
+        self.assertEqual(self.request("POST", path + "stop", {"current": PASSWORD, "code": self.code(secret)}, cookie=cookie)[0], 200)
+        self.assertEqual(self.log_in()[0], 200)
+        token, _ = self.app.accounts.add_token(NAME, "ci")
+        self.assertEqual(self.request("POST", path + "start", {"current": PASSWORD}, token=token)[0], 403)
 
 
 class SessionExpiryTests(ServerCase):

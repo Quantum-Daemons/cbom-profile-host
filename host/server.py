@@ -279,6 +279,7 @@ class App:
         self.toolset = toolset
         self.sandbox = sandbox
         self.sessions = Sessions(cfg.session_idle_seconds, cfg.session_max_seconds, clock)
+        self.enrolling = {}     # name -> the key shown on the page until its first code
         self.marks = {}     # name -> users.mark() at the last login
         self.throttle = Throttle(clock=clock)
         self.history = history_mod.History(cfg.data_dir, cfg.retention_days)
@@ -460,6 +461,9 @@ class App:
         if path == "/api/account/password":
             self._require(method, "POST", environ)
             return self.change_password(auth, environ)
+        if path.startswith("/api/account/two-step/") and path.rsplit("/", 1)[1] in ("start", "confirm", "stop"):
+            self._require(method, "POST", environ)
+            return self.two_step(auth, path.rsplit("/", 1)[1], environ)
         if path in ("/api/account", "/api/account/consent"):
             if path == "/api/account/consent":
                 self._require(method, "POST", environ)
@@ -473,6 +477,7 @@ class App:
                 return _json(200, {"account": self._account_view(name)})
             if method == "GET":
                 return _json(200, {"account": self._account_view(name),
+                                   "twoStep": users.two_step(self.cfg.users_file, name),
                                    "termsVersion": legal_mod.TERMS_VERSION,
                                    "billingEnabled": self.cfg.billing})
             if method in ("PATCH", "POST"):
@@ -657,7 +662,39 @@ class App:
                 and users.NAME_RE.match(name)):
             raise HTTPError(401, "wrong name or password")
         self._check_password(name, password)
+        if users.two_step(self.cfg.users_file, name):
+            if body.get("code") is None:
+                raise HTTPError(401, "enter the code from your authenticator app", extra={"needsCode": True})
+            self._check_code(name, body["code"])
         return self._logged_in(name)
+
+    def _check_code(self, name, code):
+        """After the password. A wrong code counts as a failed login, so six digits cannot be tried at will."""
+        if not self.throttle.allowed(name):
+            raise HTTPError(429, "too many failed logins; try again later")
+        if not users.use_code(self.cfg.users_file, name, code):
+            self.throttle.failed(name)
+            raise HTTPError(401, "wrong code; wait for the next one", extra={"needsCode": True})
+
+    def two_step(self, auth, action, environ):
+        """Two-step login: start (the current password -> a new key), confirm (a code of that key), stop (both)."""
+        name, body = auth.name, read_json(environ, 4096)
+        if action == "confirm":
+            secret = self.enrolling.pop(name, None)
+            if secret is None or not users.turn_on(self.cfg.users_file, name, secret, body.get("code")):
+                raise HTTPError(422, "the code does not match; start again and enter the code shown then", "input_rejected")
+            self.sessions.drop_account(name)
+            return self._logged_in(name)
+        self._check_password(name, body.get("current"))
+        if action == "start":
+            if users.two_step(self.cfg.users_file, name):
+                raise HTTPError(422, "two-step login is on already", "input_rejected")
+            secret = self.enrolling[name] = base64.b32encode(secrets.token_bytes(20)).decode("ascii")
+            return _json(200, {"secret": secret, "uri": "otpauth://totp/CBOM%%20Profile%%20Check:%s?secret=%s&issuer="
+                                                        "CBOM%%20Profile%%20Check" % (name, secret)})
+        self._check_code(name, body.get("code"))
+        users.turn_off(self.cfg.users_file, name)
+        return _json(200, {"twoStep": False})
 
     def _check_password(self, name, password):
         if not (isinstance(password, str) and 0 < len(password) <= users.MAX_PASSWORD):
