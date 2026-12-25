@@ -26,7 +26,7 @@ import json
 import os
 import re
 
-MONTH_FILE = re.compile(r"^(\d{4})-(\d{2})\.jsonl$")
+MONTH_FILE = re.compile(r"^(\d{4})-(\d{2})\.jsonl\Z")
 LINE_FIELDS = {
     "evaluation": {"kind", "at", "account", "request", "key", "result", "charge", "via"},
     "plan": {"kind", "at", "account", "plan", "monthlyAllowance", "source"},

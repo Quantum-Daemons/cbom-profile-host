@@ -14,16 +14,16 @@ import re
 import tempfile
 import threading
 
-from .users import NAME_RE
+from .users import file_of
 
-HEX64 = re.compile(r"^[0-9a-f]{64}$")
-COMMIT = re.compile(r"^([0-9a-f]{40}|unknown)$")
-DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-TOOL = re.compile(r"^[a-z0-9_]+\.py$")
-COUNT_KEY = re.compile(r"^[A-Za-z0-9-]{1,64}$")
-RULE_KEY = re.compile(r"^[a-z0-9-]{1,64}#[A-Z]{1,2}[0-9]{1,3}$")     # a rule's id in the profile, never text of a CBOM
-REQUEST_ID = re.compile(r"^r[0-9a-f]{24}$")
-PRODUCT_ID = re.compile(r"^[0-9a-f]{16}$")
+HEX64 = re.compile(r"^[0-9a-f]{64}\Z")
+COMMIT = re.compile(r"^([0-9a-f]{40}|unknown)\Z")
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
+TOOL = re.compile(r"^[a-z0-9_]+\.py\Z")
+COUNT_KEY = re.compile(r"^[A-Za-z0-9-]{1,64}\Z")
+RULE_KEY = re.compile(r"^[a-z0-9-]{1,64}#[A-Z]{1,2}[0-9]{1,3}\Z")     # a rule's id in the profile, never text of a CBOM
+REQUEST_ID = re.compile(r"^r[0-9a-f]{24}\Z")
+PRODUCT_ID = re.compile(r"^[0-9a-f]{16}\Z")
 RESULTS = ("evaluated", "input_rejected", "tool_error", "limit", "infra_failure")
 
 
@@ -83,9 +83,7 @@ class History:
         self.lock = threading.Lock()
 
     def _path(self, name):
-        if not NAME_RE.match(name):
-            raise ValueError("not a user name")
-        return os.path.join(self.dir, name + ".json")
+        return file_of(self.dir, name)
 
     def _read(self, path):
         try:

@@ -30,9 +30,9 @@ import tempfile
 import threading
 
 from .ledger import iso, parse_iso, utc_now
-from .users import NAME_RE
+from .users import NAME_RE, file_of
 
-KEY_RE = re.compile(r"^[\x21\x23-\x5b\x5d-\x7e]{1,128}$")
+KEY_RE = re.compile(r"^[\x21\x23-\x5b\x5d-\x7e]{1,128}\Z")
 FINAL = ("evaluated", "input_rejected", "tool_error", "limit")
 KEPT = {"key", "request", "at", "status", "result", "sha256", "answersSha256", "policySha256", "history"}
 FINDINGS = ("sha256", "answersSha256", "policySha256", "history")
@@ -65,9 +65,7 @@ class Idempotency:
         self.inflight = set()
 
     def _path(self, name):
-        if not NAME_RE.match(name):
-            raise ValueError("not a user name")
-        return os.path.join(self.dir, name + ".json")
+        return file_of(self.dir, name)
 
     def _read(self, name):
         try:

@@ -144,6 +144,9 @@ async function api(method, path, body) {
   return { status: resp.status, data };
 }
 
+// The login page comes back as a fresh page, so nothing of the account stays in this one, also when the server is out of reach.
+const leave = (why = "") => location.replace("/" + why);
+
 function show(id) {
   byId("login").hidden = id !== "login";
   byId("invite").hidden = id !== "invite";
@@ -445,7 +448,7 @@ function button(label, cls, action) {
 
 async function loadHistory(all) {
   const r = await api("GET", "/api/history/export");
-  if (r.status === 401) { show("login"); return; }
+  if (r.status === 401) { leave(); return; }
   const body = byId("history-table").tBodies[0];
   body.replaceChildren();
   const entries = r.status === 200 ? r.data.entries.slice().reverse() : [];
@@ -587,7 +590,15 @@ async function start() {
     return;
   }
   const r = await api("GET", "/api/status");
-  if (r.status !== 200) { show("login"); byId("login-name").focus(); return; }
+  if (r.status !== 200) {
+    show("login");
+    if (location.search === "?closed") {
+      history.replaceState(null, "", "/");
+      byId("login-error").textContent = "Your account is closed.";
+    }
+    byId("login-name").focus();
+    return;
+  }
   renderStatus(r.data);
   renderReady(r.data.account);
   show("app");
@@ -694,11 +705,7 @@ document.addEventListener("DOMContentLoaded", () => {
   byId("close-yes").addEventListener("click", async () => {
     const r = await api("DELETE", "/api/account");
     byId("close-confirm").hidden = true;
-    if (r.status !== 200) return;
-    history.replaceState(null, "", "/");
-    show("login");
-    byId("login-error").textContent = "Your account is closed.";
-    byId("login-name").focus();
+    if (r.status === 200) leave("?closed");
   });
 
   byId("older-history").addEventListener("click", () => loadHistory(true));
@@ -720,13 +727,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   byId("logout").addEventListener("click", async () => {
-    await api("POST", "/auth/logout");
-    for (const id of ["report-steps", "report-findings", "report-head"]) byId(id).replaceChildren();
-    byId("report").hidden = true;
-    byId("history-table").tBodies[0].replaceChildren();
-    closeConfirm();
-    show("login");
-    byId("login-name").focus();
+    try { await api("POST", "/auth/logout"); } finally { leave(); }
   });
 
   byId("answers-start").addEventListener("click", async () => {
@@ -782,8 +783,7 @@ document.addEventListener("DOMContentLoaded", () => {
         await loadHistory();
         byId("report-h").focus();
       } else if (r.status === 401) {
-        status.textContent = "";
-        show("login");
+        leave();
       } else if (r.status === 422 && r.data && r.data.tool) {
         // The tool refused the input: its message, as it printed it. The
         // history keeps the run's line.

@@ -24,7 +24,7 @@ from helpers import NAME, PASSWORD, b64
 from host import accounts as accounts_mod
 from host import config, httpd, tools, users, webhook
 
-SECRET = b"a test secret, not FastSpring's"
+HMAC_KEY = b"a test secret, not FastSpring's"
 PRODUCTS = {"format": webhook.PRODUCTS_FORMAT,
             "products": {"cbom-credits-100": {"credits": 100, "months": 6},
                          "cbom-monthly-50": {"plan": "monthly-50", "monthlyAllowance": 50}}}
@@ -60,7 +60,7 @@ class WebhookCase(unittest.TestCase):
                    {n: users.hash_password(PASSWORD, n=2 ** 12) for n in (NAME, "other")})
         secret_file = os.path.join(self.root, "secret")
         with open(secret_file, "wb") as fh:
-            fh.write(SECRET + b"\n")
+            fh.write(HMAC_KEY + b"\n")
         os.chmod(secret_file, 0o600)
         products = os.path.join(self.data, "fastspring-products.json")
         with open(products, "w") as fh:
@@ -83,7 +83,7 @@ class WebhookCase(unittest.TestCase):
         raw = raw if raw is not None else json.dumps({"events": events}).encode()
         headers = {"Content-Type": "application/json"}
         if sig is True:
-            headers[header] = base64.b64encode(hmac.new(SECRET, raw, hashlib.sha256)
+            headers[header] = base64.b64encode(hmac.new(HMAC_KEY, raw, hashlib.sha256)
                                                .digest()).decode()
         elif sig:
             headers[header] = sig
@@ -115,7 +115,7 @@ class SignatureTests(WebhookCase):
     def test_a_wrong_or_missing_signature_changes_nothing(self):
         ev = event("ev1", "order.completed", order("O1", tags={"cbomAccount": NAME}))
         raw = json.dumps({"events": [ev]}).encode()
-        good = base64.b64encode(hmac.new(SECRET, raw, hashlib.sha256).digest()).decode()
+        good = base64.b64encode(hmac.new(HMAC_KEY, raw, hashlib.sha256).digest()).decode()
         other = base64.b64encode(hmac.new(b"another secret!!", raw, hashlib.sha256).digest())
         respaced = json.dumps({"events": [ev]}, indent=2).encode()   # the same JSON, other bytes
         with self.assertLogs("cbom-profile-host", "WARNING") as logs:
@@ -131,12 +131,12 @@ class SignatureTests(WebhookCase):
     def test_the_secret_file_must_be_private_and_long_enough(self):
         path = os.path.join(self.root, "secret2")
         with open(path, "wb") as fh:
-            fh.write(SECRET)
+            fh.write(HMAC_KEY)
         os.chmod(path, 0o644)
         with self.assertRaises(ValueError):
             webhook.read_secret(path)
         os.chmod(path, 0o600)
-        self.assertEqual(webhook.read_secret(path), SECRET)
+        self.assertEqual(webhook.read_secret(path), HMAC_KEY)
         with open(path, "wb") as fh:
             fh.write(b"short")
         with self.assertRaises(ValueError):
@@ -313,7 +313,7 @@ class TheEvaluationServiceUsesWhatTheReceiverRecordsTests(helpers.ServerCase):
         products = os.path.join(self.cfg.data_dir, "fastspring-products.json")
         with open(products, "w") as fh:
             json.dump(PRODUCTS, fh)
-        receiver = webhook.Receiver(self.cfg, SECRET, webhook.load_products(products))
+        receiver = webhook.Receiver(self.cfg, HMAC_KEY, webhook.load_products(products))
         done, failed = receiver.receive([event("ev1", "order.completed",
                                                order("O1", tags={"cbomAccount": NAME}))])
         self.assertEqual((done, failed), (["ev1"], []))
@@ -340,7 +340,7 @@ class SeparateFromTheEvaluationServiceTests(unittest.TestCase):
                        {NAME: users.hash_password(PASSWORD, n=2 ** 12)})
             secret = os.path.join(root, "secret")
             with open(secret, "wb") as fh:
-                fh.write(SECRET)
+                fh.write(HMAC_KEY)
             os.chmod(secret, 0o600)
             with open(os.path.join(data, "fastspring-products.json"), "w") as fh:
                 json.dump(PRODUCTS, fh)
@@ -360,7 +360,7 @@ class SeparateFromTheEvaluationServiceTests(unittest.TestCase):
                 port = int(helpers.read_text(port_file))
                 raw = json.dumps({"events": [event("ev1", "order.completed",
                                                    order("O1", tags={"cbomAccount": NAME}))]})
-                sig = base64.b64encode(hmac.new(SECRET, raw.encode(), hashlib.sha256).digest())
+                sig = base64.b64encode(hmac.new(HMAC_KEY, raw.encode(), hashlib.sha256).digest())
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
                 conn.request("POST", "/fastspring", raw, {"X-FS-Signature": sig.decode()})
                 self.assertEqual(conn.getresponse().status, 200)

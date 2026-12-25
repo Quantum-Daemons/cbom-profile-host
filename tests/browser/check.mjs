@@ -104,6 +104,8 @@ async function shot(name) {
     clip: { x: 0, y: 0, width, height: Math.min(height, 12000), scale: 1 } });
   writeFileSync(join(shots, name + ".png"), Buffer.from(r.data, "base64"));
 }
+// A value as source text for js().
+const lit = (value) => JSON.stringify(value).replace(/[<\u2028\u2029]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
 async function setFile(selector, path) {
   const doc = await send("DOM.getDocument", { depth: 0 });
   const node = await send("DOM.querySelector", { nodeId: doc.root.nodeId, selector });
@@ -171,7 +173,7 @@ check("Tab reaches the skip link, shown in the viewport while focused", skip && 
 
 // 2. Log in.
 await js(`(() => { const f = document.getElementById("login-form");
-  f.name.value = "tester"; f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
+  f.name.value = "tester"; f.password.value = ${lit(password)}; f.requestSubmit(); })()`);
 check("login shows the application", await waitFor(`!document.getElementById("app").hidden`));
 check("the tabs show, and Check is the one the page opens", await js(`!document.getElementById("tabs").hidden && !document.getElementById("view-check").hidden && document.querySelectorAll("#tabs a[aria-current]").length === 1 && document.querySelector("#tabs a[aria-current]").hash === "#check"`));
 const isolation = await js(`document.getElementById("sandbox-line").textContent`);
@@ -187,7 +189,7 @@ check("the answers input is enabled, and its note links to the format at the pin
       answers.link === `https://github.com/pkic/cbom/blob/${status.toolCommit}/docs/methodology/scanner-to-profile.md`,
       JSON.stringify(answers));
 // A new account gives its details and accepts the terms before its first check.
-const fill = (values, terms) => js(`(() => { const f = document.getElementById("details-form"); const v = ${JSON.stringify(values)};
+const fill = (values, terms) => js(`(() => { const f = document.getElementById("details-form"); const v = ${lit(values)};
   for (const k in v) f.elements[k].value = v[k]; f.terms.checked = ${terms}; f.requestSubmit(); })()`);
 const notReady = `!document.getElementById("not-ready").hidden && document.getElementById("run-form").hidden`;
 check("a new account sees why it cannot run a check yet, and no form to run one", await js(notReady + ` && document.getElementById("not-ready").textContent.includes("details are not complete")`),
@@ -309,7 +311,7 @@ for (const [path, answersPath, starts, tools] of fixtureRuns) {
   if (answersPath) await js(`document.getElementById("product-name").value = "my product"`);
   await js(`document.getElementById("run-form").requestSubmit()`);
   await js(`document.getElementById("product-name").value = ""`);
-  const done = await waitFor(`document.getElementById("run-status").textContent.startsWith(${JSON.stringify(starts)})`, 120000);
+  const done = await waitFor(`document.getElementById("run-status").textContent.startsWith(${lit(starts)})`, 120000);
   const warned = await js(`!document.getElementById("report-warning").hidden`);
   check(`a run with ${file} shows the report`, done && warned === (starts === notAssessed), await js(`document.getElementById("run-status").textContent + " " + document.getElementById("run-error").textContent`));
   const steps = await js(`[...document.querySelectorAll("#report-steps .step summary")].map(h => h.textContent)`);
@@ -351,6 +353,9 @@ for (const [path, answersPath, starts, tools] of fixtureRuns) {
   }
 }
 
+// Without the page's script a form sends itself, and with GET it would put a password into the address.
+check("every form posts", await js(`document.forms.length === 10 && [...document.forms].every((f) => f.method === "post")`));
+
 // The answers file the page starts from a CBOM: refused as it is, evaluated once its blanks are filled.
 await js(`document.getElementById("cbom-file").value = ""`);
 await js(`document.getElementById("answers-start").click()`);
@@ -379,7 +384,7 @@ check("it asks for the subject's type and identifier where the CBOM has none, in
       JSON.stringify(subjects));
 const evaluate = (answers) => js(`(async () => { const b = (t) => btoa(unescape(encodeURIComponent(t)));
   const cbom = await document.getElementById("cbom-file").files[0].text();
-  const r = await api("POST", "/api/evaluate", { cbom: b(cbom), answers: b(${JSON.stringify(JSON.stringify(answers))}) });
+  const r = await api("POST", "/api/evaluate", { cbom: b(cbom), answers: b(${lit(JSON.stringify(answers))}) });
   const out = (r.data.steps || []).map((s) => s.stdout).find((t) => t.includes("VERDICT")) || "";
   return { status: r.status, result: r.data.result, error: r.data.error, failed: (out.match(/\\[FAIL\\] interface-disclosure#P\\d+/g) || []) }; })()`);
 const asIs = await evaluate(started);
@@ -520,7 +525,7 @@ const left = (await js(`fetch("/api/history").then((r) => r.json())`)).entries.m
 check("Delete on a line removes that entry, the newest, and no other", JSON.stringify(left) === JSON.stringify(saved.entries.slice(0, -1).map((e) => e.requestId)), left.length);
 n -= 1;
 // More entries than are drawn at first: the newest are the ones shown.
-await js(`(async () => { const real = window.fetch; const many = Array.from({ length: 130 }, (_, i) => ({ ...${JSON.stringify(saved.entries[0])}, requestId: "r" + String(i).padStart(24, "0") }));
+await js(`(async () => { const real = window.fetch; const many = Array.from({ length: 130 }, (_, i) => ({ ...${lit(saved.entries[0])}, requestId: "r" + String(i).padStart(24, "0") }));
   window.fetch = (u, o) => String(u).endsWith("/api/history/export") ? Promise.resolve(new Response(JSON.stringify({ entries: many }))) : real(u, o);
   await loadHistory(); window.fetch = real; window.many = many; })()`);
 const drawnRows = await js(`({ rows: document.querySelectorAll("#history-table tbody tr").length, more: document.getElementById("older-history").textContent, shown: !document.getElementById("older-history").hidden })`);
@@ -530,7 +535,7 @@ await waitFor(`document.querySelectorAll("#history-table tbody tr").length === $
 // The rules change: a CBOM last checked under the earlier ones is named once, until it is checked again.
 const due = `({ shown: !document.getElementById("rules-changed").hidden, text: document.getElementById("rules-changed").textContent, marks: document.querySelectorAll("#history-table strong").length })`;
 const same = await js(due);
-await js(`(async () => { const real = window.fetch, one = ${JSON.stringify(saved.entries[0])}, was = "0".repeat(40);
+await js(`(async () => { const real = window.fetch, one = ${lit(saved.entries[0])}, was = "0".repeat(40);
   const entries = [{ ...one, toolCommit: was }, { ...one, toolCommit: was }, { ...one, sha256: "b".repeat(64), toolCommit: was }, { ...one, sha256: "b".repeat(64) }];
   window.fetch = (u, o) => String(u).endsWith("/api/history/export") ? Promise.resolve(new Response(JSON.stringify({ entries }))) : real(u, o);
   await loadHistory(); window.fetch = real; })()`);
@@ -555,15 +560,18 @@ const serverSide = await js(`fetch("/api/history").then(r => r.json())`);
 check("the server's history is empty", serverSide.entries && serverSide.entries.length === 0, JSON.stringify(serverSide));
 await shot("06-deleted-375");
 
+// Logging out brings a fresh page, with nothing of the account left in it.
+await js(`window.before = true, document.getElementById("logout").click()`);
+check("logging out leaves nothing of the account in the page", await waitFor(`!window.before && !document.getElementById("login").hidden`, 10000) &&
+      await js(`document.getElementById("details-company").value === "" && document.getElementById("who").textContent === "" && ["history-table", "tokens-table", "products-table"].every((t) => document.getElementById(t).tBodies[0].rows.length === 0)`));
+
 // An invite link: the invited person sets a password, is logged in, and the link is spent.
-await js(`document.getElementById("logout").click()`);
-await waitFor(`!document.getElementById("login").hidden`);
-await js(`location.hash = ${JSON.stringify(inviteLink)}`);
+await js(`location.hash = ${lit(inviteLink)}`);
 await waitFor(`!document.getElementById("invite").hidden`);
 for (const w of [320, 375, 1280]) { await viewport(w); await noHorizontalScroll(`the invite at ${w}px`); }
 await shot("07-invite-1280");
-const setPassword = (a, b) => js(`(() => { const f = document.getElementById("invite-form"); f.password.value = ${JSON.stringify(a)};
-  f.again.value = ${JSON.stringify(b)}; f.requestSubmit(); })()`);
+const setPassword = (a, b) => js(`(() => { const f = document.getElementById("invite-form"); f.password.value = ${lit(a)};
+  f.again.value = ${lit(b)}; f.requestSubmit(); })()`);
 await setPassword("a password of a guest", "another");
 check("an invite names the account and refuses two passwords that differ",
       await js(`document.getElementById("invite-name").textContent === "guest" && document.getElementById("invite-error").textContent === "The two passwords differ."`));
@@ -582,8 +590,8 @@ await waitFor(`document.getElementById("details-status").textContent === "Saved.
 await js(`(() => { document.getElementById("keep-days").value = "30"; document.getElementById("keep-form").requestSubmit(); })()`);
 check("the history's days can be shortened, and only shortened", await waitFor(`document.getElementById("keep-status").textContent === "Entries are now kept for 30 days."`, 10000) &&
       await waitFor(`[...document.getElementById("keep-days").options].map((o) => o.value).join() === "30,7,1"`, 5000));
-const change = (current, next) => js(`(() => { const f = document.getElementById("password-form"); f.current.value = ${JSON.stringify(current)};
-  f.password.value = f.again.value = ${JSON.stringify(next)}; f.requestSubmit(); })()`);
+const change = (current, next) => js(`(() => { const f = document.getElementById("password-form"); f.current.value = ${lit(current)};
+  f.password.value = f.again.value = ${lit(next)}; f.requestSubmit(); })()`);
 await change("not the password", "another long password");
 check("a wrong current password changes nothing", await waitFor(`document.getElementById("password-error").textContent === "wrong name or password"`, 10000));
 await change("a password of a guest", "another long password");
@@ -594,7 +602,7 @@ for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the 
 await shot("08-password-1280");
 await js(`document.getElementById("logout").click()`);
 await waitFor(`!document.getElementById("login").hidden`);
-await js(`location.hash = ${JSON.stringify(inviteLink)}`);
+await js(`location.hash = ${lit(inviteLink)}`);
 await waitFor(`!document.getElementById("invite").hidden`);
 await setPassword("a password of a guest", "a password of a guest");
 check("the link does not work twice", await waitFor(`document.getElementById("invite-error").textContent.startsWith("this link has been used")`, 10000));
@@ -613,7 +621,7 @@ const appCode = (key, off = 0) => {
   const h = createHmac("sha1", Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)))).update(step).digest();
   return String((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1000000).padStart(6, "0");
 };
-const secondStep = (form, fields) => js(`(() => { const f = document.getElementById("${form}"); Object.entries(${JSON.stringify(fields)}).forEach(([k, v]) => { f.elements[k].value = v; }); f.requestSubmit(); })()`);
+const secondStep = (form, fields) => js(`(() => { const f = document.getElementById("${form}"); Object.entries(${lit(fields)}).forEach(([k, v]) => { f.elements[k].value = v; }); f.requestSubmit(); })()`);
 await secondStep("two-step-start", { current: "another long password" });
 check("turning two-step login on shows a key for the app", await waitFor(`!document.getElementById("two-step-confirm").hidden && document.getElementById("two-step-key").value.length === 39 && document.getElementById("two-step-uri").protocol === "otpauth:"`, 10000));
 for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`turning two-step login on at ${w}px`); if (w === 1280) await shot("06-two-step"); }
@@ -652,12 +660,12 @@ for (const [path, mode] of [["/legal", "dark"], ["/order", "light"], ["/legal", 
 }
 
 // The operator's page: an account from the form to its first log-in, and every action on it.
-await js(`fetch("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "tester", password: ${JSON.stringify(password)} }) }).then((r) => r.status)`);
+await js(`fetch("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "tester", password: ${lit(password)} }) }).then((r) => r.status)`);
 await js(`localStorage.clear()`);
 await keepReports();
 await send("Page.navigate", { url: adminLink });
 check("the operator's page opens with its link, and drops the key from the address", await waitFor(`location.port === "${new URL(adminLink).port}" && !document.getElementById("app").hidden && !location.hash`, 10000));
-const enter = (id, value) => js(`(() => { const e = document.getElementById("${id}"); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+const enter = (id, value) => js(`(() => { const e = document.getElementById("${id}"); e.value = ${lit(value)}; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
 const sendForm = (id) => js(`document.getElementById("${id}").requestSubmit()`);
 const operatorError = `document.getElementById("error").textContent`;
 await enter("new-company", "Example EOOD"); await enter("new-location", "Sofia"); await enter("new-purpose", "Checking the CBOMs of our own product before each release");
@@ -694,7 +702,7 @@ check("a token is shown once", await waitFor(`document.getElementById("made-text
 await js(`document.getElementById("made-done").click(); document.querySelector("#tokens button").click()`);
 check("and revoked", await waitFor(`document.getElementById("tokens").hidden`, 5000));
 await enter("link-days", "1"); await sendForm("link-form");
-check("a new link replaces the first", await waitFor(`document.getElementById("made-text").value.includes("/#invite=${madeName}.") && !document.getElementById("made-text").value.includes(${JSON.stringify(madeLink)})`, 5000));
+check("a new link replaces the first", await waitFor(`document.getElementById("made-text").value.includes("/#invite=${madeName}.") && !document.getElementById("made-text").value.includes(${lit(madeLink)})`, 5000));
 await enter("close-name", "another"); await sendForm("close-form");
 check("closing needs the account's name", await waitFor(`${operatorError}.includes("does not match")`, 5000));
 await enter("close-name", madeName); await sendForm("close-form");

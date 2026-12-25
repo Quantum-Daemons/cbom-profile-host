@@ -41,7 +41,7 @@
   <p>You upload the CBOM here, and it is deleted after the run. If it must not leave your computer, use the group's own
     <a href="https://pkic.github.io/cbom/checker/">checker page</a>: it needs no account and runs the same validator
     in your browser.</p>
-  <form id="login-form" class="stack">
+  <form method="post" id="login-form" class="stack">
     <div class="field">
       <label for="login-name">Name</label>
       <input id="login-name" name="name" autocomplete="username" autocapitalize="none"
@@ -68,7 +68,7 @@
 
 <section id="invite" aria-labelledby="invite-h" hidden>
   <h2 id="invite-h">Set your password</h2>
-  <form id="invite-form" class="stack">
+  <form method="post" id="invite-form" class="stack">
     <p>Your account name is <strong id="invite-name"></strong>. This link works once.</p>
     <input type="text" name="username" autocomplete="username" hidden>
     <div class="field">
@@ -92,7 +92,7 @@
     <h2 id="run-h">Check a CBOM</h2>
     <p class="lead">Your files are deleted once they have been read. <a href="#guide">What happens to them</a></p>
     <p id="not-ready" class="status-line warn" hidden></p>
-    <form id="run-form" class="files">
+    <form method="post" id="run-form" class="files">
       <div class="field box">
         <label for="cbom-file">CBOM</label>
         <p id="cbom-hint" class="hint">CycloneDX 1.6, 1.7 or 2.0, as JSON.</p>
@@ -292,7 +292,7 @@
     <h3 id="details-h">Your details</h3>
     <p>Needed once, before your first check. An organization outside Japan is first checked by the operator against
       Japan's Foreign User List; changing the details later means that it is checked again.</p>
-    <form id="details-form" class="stack" aria-labelledby="details-h">
+    <form method="post" id="details-form" class="stack" aria-labelledby="details-h">
       <div class="field">
         <label for="details-company">Organization</label>
         <p id="company-hint" class="hint">Your own name if you work alone.</p>
@@ -323,7 +323,7 @@
 
   <section aria-labelledby="keep-h">
     <h3 id="keep-h">How long your history is kept</h3>
-    <form id="keep-form" class="stack" aria-labelledby="keep-h">
+    <form method="post" id="keep-form" class="stack" aria-labelledby="keep-h">
       <div class="field">
         <label for="keep-days">Days</label>
         <p id="keep-hint" class="hint">It can only be made shorter. Older entries are deleted at once.</p>
@@ -373,7 +373,7 @@ jobs:
 </pre>
       </div>
     </details>
-    <form id="token-form" class="stack" aria-labelledby="tokens-h">
+    <form method="post" id="token-form" class="stack" aria-labelledby="tokens-h">
       <div class="field">
         <label for="token-label">Label</label>
         <p id="token-hint" class="hint">Where you will use it, such as the repository's name. A token can run checks and read
@@ -406,7 +406,7 @@ jobs:
 
   <section aria-labelledby="password-h">
     <h3 id="password-h">Change your password</h3>
-    <form id="password-form" class="stack" aria-labelledby="password-h">
+    <form method="post" id="password-form" class="stack" aria-labelledby="password-h">
       <input type="text" name="username" autocomplete="username" hidden>
       <div class="field">
         <label for="password-current">Current password</label>
@@ -434,7 +434,7 @@ jobs:
   <section aria-labelledby="close-h">
     <h3 id="two-step-h">Two-step login</h3>
     <p id="two-step-state" role="status"></p>
-    <form id="two-step-start" class="stack" aria-labelledby="two-step-h">
+    <form method="post" id="two-step-start" class="stack" aria-labelledby="two-step-h">
       <p>With an authenticator app, a login also needs the six digits that the app shows. We keep the app's key to check
         them. If you lose the app, ask the operator for a new link. API tokens work as before.</p>
       <input type="text" name="username" autocomplete="username" hidden>
@@ -442,7 +442,7 @@ jobs:
         <input id="two-step-current" name="current" type="password" autocomplete="current-password" required></div>
       <div><button type="submit" class="secondary">Turn it on</button></div>
     </form>
-    <form id="two-step-confirm" class="stack" aria-labelledby="two-step-h" hidden>
+    <form method="post" id="two-step-confirm" class="stack" aria-labelledby="two-step-h" hidden>
       <div class="field"><label for="two-step-key">Key for your app</label>
         <p id="two-step-key-hint" class="hint">In the app, add an account by typing this key (time-based, six digits), or
           <a id="two-step-uri" href="">open it in an app on this device</a>.</p>
@@ -451,7 +451,7 @@ jobs:
         <input id="two-step-code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div>
       <div><button type="submit" class="primary">Confirm</button></div>
     </form>
-    <form id="two-step-stop" class="stack" aria-labelledby="two-step-h" hidden>
+    <form method="post" id="two-step-stop" class="stack" aria-labelledby="two-step-h" hidden>
       <input type="text" name="username" autocomplete="username" hidden>
       <div class="field"><label for="two-step-off-current">Current password</label>
         <input id="two-step-off-current" name="current" type="password" autocomplete="current-password" required></div>

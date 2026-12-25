@@ -59,6 +59,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
 
 from . import accounts as accounts_mod
 from . import config as config_mod
@@ -429,19 +430,17 @@ class App:
             return self.evaluate(auth, environ)
         if path == "/api/history":
             if method == "GET":
-                q = _parse_qs(environ.get("QUERY_STRING", ""))
+                q = urllib.parse.parse_qs(environ.get("QUERY_STRING", ""))
+                page = self._query_int(q, "page", 0, 0, 100000)
+                per_page = self._query_int(q, "per_page", 100, 1, 1000)
                 if "date" in q:
                     date = q["date"][-1]
                     if not history_mod.DATE.match(date):
                         raise HTTPError(422, "date must be YYYY-MM-DD", "input_rejected")
-                    page = self._query_int(q, "page", 0, 0, 100000)
-                    per_page = self._query_int(q, "per_page", 100, 1, 1000)
                     data = self.history.page(name, page, per_page, date)
                     return _json(200, {"entries": data["entries"]} if data["total"] == 0 else data)
                 if self.history.list(name) == []:
                     return _json(200, {"entries": []})
-                page = self._query_int(q, "page", 0, 0, 100000)
-                per_page = self._query_int(q, "per_page", 100, 1, 1000)
                 return _json(200, self.history.page(name, page, per_page))
             self._require(method, "DELETE", environ)
             deleted = self.history.delete(name)
@@ -671,6 +670,7 @@ class App:
         mark = self.mark(name)
         self._check_password(name, password)
         self._second_step(name, body)
+        self.sessions.drop(self._token(environ))    # this browser's earlier session, if it had one
         return self._logged_in(name, mark)
 
     def _second_step(self, name, body):
@@ -712,7 +712,7 @@ class App:
         return self._logged_in(name)
 
     def _check_password(self, name, password):
-        if not (isinstance(password, str) and 0 < len(password) <= users.MAX_PASSWORD):
+        if not (isinstance(password, str) and 0 < len(password) <= users.MAX_LENGTH):
             raise HTTPError(401, "wrong name or password")
         if not self.throttle.allowed(name):
             raise HTTPError(429, "too many failed logins; try again later")
@@ -1171,19 +1171,6 @@ class App:
 
 class _Strict(ValueError):
     pass
-
-
-def _parse_qs(query):
-    out = {}
-    for part in query.split("&"):
-        if not part:
-            continue
-        if "=" in part:
-            k, v = part.split("=", 1)
-        else:
-            k, v = part, ""
-        out.setdefault(k, []).append(v)
-    return out
 
 
 def _unique_keys(pairs):

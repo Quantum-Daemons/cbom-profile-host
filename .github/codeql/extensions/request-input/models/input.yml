@@ -1,0 +1,9 @@
+# The application is an object, not a function, so CodeQL does not follow a request into it.
+# These are the two places where the text of a request becomes values.
+extensions:
+  - addsTo:
+      pack: codeql/python-all
+      extensible: sourceModel
+    data:
+      - ["json", "Member[loads].ReturnValue", "remote"]
+      - ["urllib", "Member[parse].Member[parse_qs].ReturnValue", "remote"]
