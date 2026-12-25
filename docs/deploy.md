@@ -82,7 +82,8 @@ admitted, a `requestId` (also in `X-Request-Id`):
 | 200 | `infra_failure` | the sandbox could not start the tool, or a tool ran out of space in its run directory; `503` with `Retry-After` when the service was stopping, storage is full, or the run's record could not be written |
 
 - **200** also has `sha256` (of the CBOM), `answersSha256` (with answers),
-  `date`, `toolCommit`, `steps` (for each: `tool`, `args`, `exit`, `stdout`,
+  `date`, `toolCommit`, `previous` (with `"product"`, the id or the name of one of the
+  account's products: the history entry of its last evaluated check, if any), `steps` (for each: `tool`, `args`, `exit`, `stdout`,
   `stderr`, `timedOut`, `truncated`, and `outputFile` with the document a
   converter wrote) and `history`, the entry kept. The tools' output is as
   they printed it; nothing is added or reworded.

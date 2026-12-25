@@ -152,6 +152,7 @@ class AccountAndLedgerTests(FakeCase):
 class ProductHistoryTests(FakeCase):
     def test_products_are_account_private_and_link_history(self):
         other = self.add_other()
+        helpers.sign_up(self.app.accounts, "other")
         status, _, created = self.request("POST", "/api/products", {"name": "my-product"},
                                           cookie=self.cookie)
         self.assertEqual(status, 200, created)
@@ -166,6 +167,14 @@ class ProductHistoryTests(FakeCase):
         self.assertEqual(data["productId"], pid)
         status, _, hist = self.request("GET", "/api/products/%s/history" % pid, cookie=self.cookie)
         self.assertEqual((status, len(hist["entries"])), (200, 1))
+        self.assertNotIn("previous", data)
+        _, _, again = self.post({"cbom": b64(_doc(description="q")), "answers": None, "product": "my-product"})
+        self.assertEqual(again["previous"], data["history"])
+        self.assertNotIn("previous", self.post({"cbom": b64(_doc(description="r")), "answers": None})[2])
+        self.assertEqual(self.request("POST", "/api/evaluate", {"cbom": b64(_doc(description="s")), "product": "my-product"},
+                                      cookie=other)[0], 404)
+        _, _, third = self.post({"cbom": b64(_doc(description="t")), "answers": None, "product": pid})
+        self.assertEqual(third["previous"], again["history"])
         status, _, data = self.request("DELETE", "/api/products/%s" % pid, cookie=self.cookie)
         self.assertEqual(status, 200)
         self.assertEqual(self.request("GET", "/api/products/%s/history" % pid,

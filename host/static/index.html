@@ -106,6 +106,14 @@
         <p id="policy-note" class="hint"></p>
         <input id="policy-file" name="policy" type="file" accept=".json,application/json" aria-describedby="policy-note">
       </div>
+      <div class="field box">
+        <label for="product-name">Product (optional)</label>
+        <p id="product-note" class="hint">Give the same name each time, and the report says what changed since the last check
+          of that product. The name is kept until you delete it in the Account tab.</p>
+        <input id="product-name" name="product" type="text" maxlength="100" list="products" autocomplete="off"
+               aria-describedby="product-note">
+        <datalist id="products"></datalist>
+      </div>
       <div class="wide"><button id="run-button" type="submit" class="primary">Run the check</button></div>
     </form>
     <p id="run-status" role="status"></p>
@@ -120,6 +128,14 @@
       <thead><tr><th scope="col">Step</th><th scope="col">Ended with</th><th scope="col">Counted</th></tr></thead>
       <tbody></tbody>
     </table>
+    <div id="report-changes" hidden>
+      <h3>Since the last check of this product</h3>
+      <p id="changes-about"></p>
+      <table id="changes-table">
+        <thead><tr><th scope="col">What</th><th scope="col">Last time</th><th scope="col">Now</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
     <div id="report-findings"></div>
     <h3>What the tools printed</h3>
     <p class="hint">Unchanged. Open a step to read or download it.</p>
@@ -365,6 +381,15 @@ jobs:
     <p id="token-error" class="error" role="alert"></p>
     <table id="tokens-table" hidden>
       <thead><tr><th scope="col">Label</th><th scope="col">Made</th><th scope="col">Action</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section aria-labelledby="products-h" id="products-section" hidden>
+    <h3 id="products-h">Products</h3>
+    <p>The names that you gave on the Check tab. When you delete one, its history entries stay, without the name.</p>
+    <table id="products-table">
+      <thead><tr><th scope="col">Name</th><th scope="col">Made</th><th scope="col">Action</th></tr></thead>
       <tbody></tbody>
     </table>
   </section>

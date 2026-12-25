@@ -279,6 +279,48 @@ function findings(steps, ownPolicy) {
   return out;
 }
 
+// What differs between two history entries of a product: how each step ended, and each count.
+function changedRows(before, now) {
+  const rows = [];
+  for (const s of now.steps) {
+    const b = before.steps.find((x) => x.tool === s.tool);
+    if (!b) { rows.push([stepName(s), "not run", endedText(s)]); continue; }
+    if (endedText(b) !== endedText(s)) rows.push([stepName(s), endedText(b), endedText(s)]);
+    for (const [field, label] of [["failedRows", (k) => k + " not met"], ["summary", (k) => k]]) {
+      const x = b[field] || {}, y = s[field] || {};
+      for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
+        if ((x[k] || 0) !== (y[k] || 0)) rows.push([label(k), x[k] || 0, y[k] || 0]);
+      }
+    }
+  }
+  return rows;
+}
+
+function renderChanges(r) {
+  const p = r.previous;
+  byId("report-changes").hidden = !p;
+  if (!p) return;
+  const rows = changedRows(p, r.history);
+  const same = (a, b) => a === b ? "the same" : "different";
+  byId("changes-about").replaceChildren("Last check on " + p.date + ". The CBOM is " + same(p.sha256, r.sha256) +
+    ", the answers file " + same(p.answersSha256, r.answersSha256) + ", your policy " + same(p.policySha256, r.policySha256) +
+    ", and the rules and tools " + same(p.toolCommit, r.toolCommit) + ". " +
+    (rows.length ? "What differs in the result:" : "The result has the same counts."));
+  byId("changes-table").hidden = rows.length === 0;
+  byId("changes-table").tBodies[0].replaceChildren(...rows.map((row) => cells(["What", "Last time", "Now"], row)));
+}
+
+// The id of the product with this name, made when there is none; null without a name.
+async function productId(name) {
+  if (!name) return null;
+  const known = products.find((p) => p.name === name);
+  if (known) return known.id;
+  const r = await api("POST", "/api/products", { name });
+  if (r.status !== 200) throw new Error(r.data.error || "The product could not be made.");
+  products.push(r.data.product);
+  return r.data.product.id;
+}
+
 function renderSteps(r) {
   const head = byId("report-head");
   head.replaceChildren();
@@ -299,6 +341,7 @@ function renderSteps(r) {
   byId("report-table").tBodies[0].replaceChildren(...((r.history || {}).steps || []).map((s) =>
     cells(["Step", "Ended with", "Counted"], [stepName(s), endedText(s), countsText(s) || "nothing to count"])));
 
+  renderChanges(r);
   byId("report-findings").replaceChildren(...findings(r.steps, !!r.policySha256));
 
   const last = r.steps.length - 1;
@@ -375,6 +418,8 @@ async function loadHistory(all) {
     const files = el("div");
     files.append(digest("CBOM", e.sha256), digest("Answers", e.answersSha256), digest("Rules", e.toolCommit));
     if (e.policySha256) files.append(digest("Your policy", e.policySha256));
+    const product = products.find((p) => p.id === e.productId);
+    if (product) files.prepend(el("div", "Product: " + product.name));
     if (earlier(e)) files.append(el("strong", "Earlier rules"));
     const tr = cells(["Date (UTC)", "Result", "Files and rules", "Steps"], [e.date, RESULT_TEXT[e.result] || e.result || "",
       files, list(e.steps.map((s) => stepName(s) + ": " + endedText(s) + (countsText(s) ? "; " + countsText(s) : "")))]);
@@ -413,6 +458,21 @@ function closeConfirm() {
 
 // The account as the server has it: what it still needs before a check, its details, its history's days and its tokens.
 let account = {};
+
+let products = [];
+
+async function loadProducts() {
+  const r = await api("GET", "/api/products");
+  products = r.status === 200 ? r.data.products : [];
+  byId("products").replaceChildren(...products.map((p) => { const o = el("option"); o.value = p.name; return o; }));
+  byId("products-section").hidden = products.length === 0;
+  byId("products-table").tBodies[0].replaceChildren(...products.map((p) => cells(["Name", "Made", "Action"], [p.name,
+    p.created.slice(0, 10), button("Delete", "secondary", async () => {
+      await api("DELETE", "/api/products/" + p.id);
+      await loadProducts();
+      await loadHistory();
+    })])));
+}
 
 async function loadAccount() {
   const [r, t] = [await api("GET", "/api/account"), await api("GET", "/api/tokens")];
@@ -488,6 +548,7 @@ async function start() {
   renderReady(r.data.account);
   show("app");
   showView();
+  await loadProducts();
   await Promise.all([loadHistory(), loadAccount()]);
 }
 
@@ -619,6 +680,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const msg = byId("run-error");
     const status = byId("run-status");
     const button = byId("run-button");
+    const named = f.product.value.trim();
     msg.textContent = "";
     status.textContent = "Running the check…";
     button.disabled = true;
@@ -626,7 +688,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const cbom = await readBase64(f.cbom.files[0]);
       const answers = f.answers.files.length ? await readBase64(f.answers.files[0]) : null;
       const policy = f.policy.files.length ? await readBase64(f.policy.files[0]) : null;
-      const r = await api("POST", "/api/evaluate", { cbom, answers, policy });
+      const product = await productId(named);
+      const r = await api("POST", "/api/evaluate", { cbom, answers, policy, ...(product && { product }) });
       if (r.status === 200 && r.data && r.data.replayed) {
         status.textContent = "";
         byId("report").hidden = true;
@@ -635,6 +698,7 @@ document.addEventListener("DOMContentLoaded", () => {
         renderSteps(r.data);
         status.textContent = (r.data.result === "evaluated"
           ? "Done." : RESULT_TEXT[r.data.result] + ".") + " The report is below.";
+        await loadProducts();
         await loadHistory();
         byId("report-h").focus();
       } else if (r.data && Array.isArray(r.data.steps)) {

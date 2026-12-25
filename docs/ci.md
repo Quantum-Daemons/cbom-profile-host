@@ -44,6 +44,10 @@ jobs:
   `--rawfile policy policy.json` and `policy: ($policy | @base64)`. The policy
   does not change whether the CBOM conforms; its verdicts are in the output of
   `evaluate_policy.py` in `report.json`.
+- To see what changed since the last check of a product, name the product once
+  on the Check tab and add `product: "its name"`. `previous` in `report.json` is
+  then the history entry of its last evaluated check: how each tool ended and
+  the counts, nothing of the CBOM.
 - `report.json` holds the tools' whole output, unchanged. It is not kept by the
   service: keep it in your CI if you want to compare runs.
 - A token can run checks and read your history, account details, products and

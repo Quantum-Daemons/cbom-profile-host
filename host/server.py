@@ -912,8 +912,11 @@ class App:
             # Only now, holding a run slot, is the upload read.
             cbom_raw, spec, answers_raw, policy_raw, product_id = self._upload(
                 _read(environ, length, "input_rejected"))
-            if product_id is not None and self.products.get(name, product_id) is None:
-                raise HTTPError(404, "no such product for this account", "input_rejected")
+            if product_id is not None:
+                known = [p["id"] for p in self.products.list(name) if product_id in (p["id"], p["name"])]
+                if not known:
+                    raise HTTPError(404, "no such product for this account; make it on the page first", "input_rejected")
+                product_id = known[-1]
             sha = {"sha256": _sha256(cbom_raw)}
             if answers_raw is not None:
                 sha["answersSha256"] = _sha256(answers_raw)
@@ -1008,6 +1011,10 @@ class App:
         head = dict(sha, date=date, toolCommit=self.toolset.commit)
         line = {"result": result, "request": request_id, "key": key, "via": auth.ledger_via}
         log.info("evaluation %s: %s", request_id, result)
+        previous = None
+        if sha.get("productId") and result == tools.EVALUATED:
+            previous = next((e for e in reversed(self.history.list(name)) if e.get("productId") == sha["productId"]
+                             and e.get("result") == tools.EVALUATED), None)
         try:
             entry = self.history.add(name, dict(head, result=result, requestId=request_id,
                                                  steps=tools.history_steps(steps)))
@@ -1029,6 +1036,8 @@ class App:
                             "infra_failure", retry,
                             extra={"requestId": request_id, **head}) from None
         body = dict(head, result=result, requestId=request_id, history=entry)
+        if previous is not None:
+            body["previous"] = previous     # the history entry of the product's last evaluated check
         if self.cfg.billing:
             body["charge"], body["balance"] = charge, balance
         headers = [("X-Request-Id", request_id)]
