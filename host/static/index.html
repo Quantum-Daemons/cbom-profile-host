@@ -308,10 +308,28 @@
     <p id="keep-status" role="status"></p>
   </section>
 
-  <section id="tokens" aria-labelledby="tokens-h" hidden>
+  <section id="tokens" aria-labelledby="tokens-h">
     <h3 id="tokens-h">API tokens</h3>
-    <p class="hint">For uploads from your own CI. The operator makes them; you can revoke them here.</p>
-    <table id="tokens-table">
+    <p>To check a CBOM from your own CI, at each release or once a week.
+      <a href="https://github.com/Quantum-Daemons/cbom-profile-host/blob/main/docs/ci.md" target="_blank" rel="noopener">An
+      example for GitHub Actions</a></p>
+    <form id="token-form" class="stack" aria-labelledby="tokens-h">
+      <div class="field">
+        <label for="token-label">Label</label>
+        <p id="token-hint" class="hint">Where you will use it, such as the repository's name. A token can run checks and read
+          your history; it cannot change or delete anything.</p>
+        <input id="token-label" name="label" type="text" maxlength="64" autocomplete="off" aria-describedby="token-hint" required>
+      </div>
+      <div><button type="submit" class="secondary">Make a token</button></div>
+    </form>
+    <div id="token-made" class="field" hidden>
+      <label for="token-value">Your new token</label>
+      <p id="token-value-hint" class="hint">Copy it now into your CI's secrets: it is not shown again, and we keep only its
+        SHA-256.</p>
+      <input id="token-value" type="text" readonly aria-describedby="token-value-hint">
+    </div>
+    <p id="token-error" class="error" role="alert"></p>
+    <table id="tokens-table" hidden>
       <thead><tr><th scope="col">Label</th><th scope="col">Made</th><th scope="col">Action</th></tr></thead>
       <tbody></tbody>
     </table>

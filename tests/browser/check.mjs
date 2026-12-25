@@ -203,9 +203,19 @@ const signed = (await js(`fetch("/api/account").then((r) => r.json())`)).account
 check("the consent is recorded with its version and time, and the page says so", signed.termsVersion && signed.consentedAt && signed.country === "JP" &&
       await js(`document.getElementById("terms-field").hidden && document.getElementById("terms-state").textContent.includes("accepted on")`), JSON.stringify([signed.termsVersion, signed.consentedAt]));
 const tokenRow = `document.querySelector("#tokens-table tbody tr")`;
-check("an API token the operator made is listed", await js(`!document.getElementById("tokens").hidden && ${tokenRow}.cells[0].textContent === "build-server"`));
+check("an API token the operator made is listed", await js(`!document.getElementById("tokens-table").hidden && ${tokenRow}.cells[0].textContent === "build-server"`));
 await js(`${tokenRow}.querySelector("button").click()`);
-check("Revoke removes it, on the page and on the server", await waitFor(`document.getElementById("tokens").hidden`, 5000) && (await js(`fetch("/api/tokens").then((r) => r.json())`)).tokens.length === 0);
+check("Revoke removes it, on the page and on the server", await waitFor(`document.getElementById("tokens-table").hidden`, 5000) && (await js(`fetch("/api/tokens").then((r) => r.json())`)).tokens.length === 0);
+await js(`(() => { document.getElementById("token-label").value = "my repository"; document.getElementById("token-form").requestSubmit(); })()`);
+check("a token made on the page is shown once, and listed", await waitFor(`!document.getElementById("token-made").hidden && /^cph_[A-Za-z0-9_-]{43}$/.test(document.getElementById("token-value").value) && ${tokenRow}.cells[0].textContent === "my repository"`, 5000));
+const made = await js(`(async () => { const t = document.getElementById("token-value").value; const h = { Authorization: "Bearer " + t, "Content-Type": "application/json" };
+  return [(await fetch("/api/status", { headers: h })).status, (await fetch("/api/tokens", { method: "POST", headers: h, body: JSON.stringify({ label: "x" }) })).status,
+          JSON.stringify(await (await fetch("/api/tokens")).json()).includes(t)]; })()`);
+check("it reads the status, cannot make another, and the list does not hold it", JSON.stringify(made) === "[200,403,false]", JSON.stringify(made));
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the Account tab with a new token at ${w}px`); await shot(`02-token-${w}`); }
+await viewport(1280);
+await js(`${tokenRow}.querySelector("button").click()`);
+await waitFor(`document.getElementById("tokens-table").hidden`, 5000);
 await view("check");
 check("history starts empty", await js(`document.getElementById("history-table").hidden && !document.getElementById("history-empty").hidden && document.getElementById("delete-history").disabled`));
 

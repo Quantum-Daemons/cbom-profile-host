@@ -131,6 +131,7 @@ function show(id) {
   byId("login").hidden = id !== "login";
   byId("invite").hidden = id !== "invite";
   byId("app").hidden = byId("tabs").hidden = byId("logout").hidden = id !== "app";
+  if (id !== "app") { byId("token-value").value = ""; byId("token-made").hidden = true; }
 }
 
 const VIEWS = ["check", "history", "guide", "account"];
@@ -429,7 +430,7 @@ async function loadAccount() {
   }));
 
   const tokens = t.status === 200 ? t.data.tokens : [];
-  byId("tokens").hidden = tokens.length === 0;
+  byId("tokens-table").hidden = tokens.length === 0;
   byId("tokens-table").tBodies[0].replaceChildren(...tokens.map((k) => cells(["Label", "Made", "Action"], [k.label, k.created.slice(0, 10),
     button("Revoke", "secondary", async () => { await api("DELETE", "/api/tokens/" + k.id); await loadAccount(); })])));
 }
@@ -442,6 +443,20 @@ function renderReady(a) {
   const link = el("a", "Open the Account tab");
   link.href = "#account";
   box.replaceChildren("You cannot run a check yet: " + a.reason + ". ", link);
+}
+
+async function makeToken(ev) {
+  ev.preventDefault();
+  const f = ev.target;
+  byId("token-error").textContent = "";
+  byId("token-made").hidden = true;
+  const r = await api("POST", "/api/tokens", { label: f.label.value.trim() });
+  if (r.status !== 200) { byId("token-error").textContent = r.data.error || "The token could not be made."; return; }
+  f.reset();
+  await loadAccount();
+  byId("token-value").value = r.data.token;
+  byId("token-made").hidden = false;
+  byId("token-value").select();
 }
 
 // The invite of a link /#invite=<name>.<token>. What follows "#" is never sent to the server by the browser.
@@ -518,6 +533,7 @@ document.addEventListener("DOMContentLoaded", () => {
       : "Saved. You cannot run a check yet: " + s.data.account.reason + ".";
   });
 
+  byId("token-form").addEventListener("submit", makeToken);
   byId("keep-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const days = Number(byId("keep-days").value);

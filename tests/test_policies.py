@@ -56,6 +56,8 @@ class CheckTests(unittest.TestCase):
                 ({"classification": [{"names": ["RSA"], "quantumVulnerable": 1}]}, "classification entry 1"),
                 ({"classification": [{"names": ["RSA"], "quantumVulnerable": True, "securityStrength": "112"}]},
                  "classification entry 1"),
+                ({"classification": [{"names": ["RSA"], "quantumVulnerable": True, "family": "x" * 501}]}, "longer than 500"),
+                ({"schedule": [dict(rule, basis={"text": "x" * 501})]}, "longer than 500"),
                 ({"schedule": []}, "1 to 100 rules"), ({"schedule": [rule] * 101}, "1 to 100 rules"),
                 ({"inputs": {"attributes": ["a%d" % i for i in range(51)]}}, "1 to 50 different"),
                 ({"inputs": {"attributes": ["keyExchange", "keyExchange"]}}, "1 to 50 different"),

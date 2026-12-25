@@ -11,6 +11,8 @@ import json
 METHOD = "algorithm-transition"
 #: The evaluator's time grows with a CBOM's algorithms times these, and a run holds one of two slots.
 MAX_RULES, MAX_ATTRIBUTES = 100, 50
+#: It also copies an entry's text into each finding.
+MAX_TEXT = 500
 WHEN = {"quantumVulnerable": bool, "securityStrength": int, "securityStrengthBelow": int, "securityStrengthAtLeast": int}
 
 
@@ -28,6 +30,13 @@ def _date(value):
         return isinstance(value, str) and datetime.date.fromisoformat(value).isoformat() == value
     except ValueError:
         return False
+
+
+def _short(value):
+    """No text in value, a key included, is longer than MAX_TEXT."""
+    if isinstance(value, dict):
+        return all(len(k) <= MAX_TEXT and _short(v) for k, v in value.items())
+    return all(map(_short, value)) if isinstance(value, list) else not isinstance(value, str) or len(value) <= MAX_TEXT
 
 
 def check(policy, pinned_policy):
@@ -53,6 +62,8 @@ def check(policy, pinned_policy):
     entries = policy.get("classification", [])
     _need(isinstance(entries, list) and (entries or named is not None),
           "the policy classifies no algorithm: give classification entries, or classificationSource")
+    _need(_short([entries, policy.get("schedule"), attributes]),
+          "a text in classification, schedule or inputs.attributes is longer than %d characters" % MAX_TEXT)
     for i, e in enumerate(entries):
         names = e.get("names") if isinstance(e, dict) else None
         _need(isinstance(names, list) and names and all(isinstance(n, str) for n in names)
