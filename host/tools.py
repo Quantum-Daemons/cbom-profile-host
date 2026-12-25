@@ -939,7 +939,11 @@ class Outcome:
                 tool, LIMIT_TEXT.get(self.limit, self.limit).format(timeout=timeout))
         if self.result == INPUT_REJECTED:
             return self.step["stderr"]
-        return "%s: %s; the run is not counted as an evaluation" % (tool, self.reason)
+        text = "%s: %s; the run is not counted as an evaluation" % (tool, self.reason)
+        if self.result == TOOL_ERROR:
+            text += (". The most common cause is a file that is not valid CycloneDX, or an answers file "
+                     "with a field missing: please check both against their formats")
+        return text
 
 
 def classify(steps):
