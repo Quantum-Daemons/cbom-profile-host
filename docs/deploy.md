@@ -238,6 +238,8 @@ docker run -d --name cbom-profile-host --restart unless-stopped \
   --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m \
   --cap-drop ALL --security-opt no-new-privileges \
   --security-opt seccomp=/path/to/seccomp-cbom-profile-host.json \
+  --memory=2g --memory-swap=2g --cpus=3 --pids-limit=256 \
+  -e CBOM_HOST_MAX_PARALLEL_RUNS=3 \
   -v cbom-profile-host-data:/data \
   -p 127.0.0.1:8080:8080 \
   cbom-profile-host
@@ -245,6 +247,14 @@ docker run -d --name cbom-profile-host --restart unless-stopped \
 
 - `--read-only`: the root file system cannot be written. The data volume
   (`/data`: users and history) is the only writable place that persists.
+- `--memory`, `--memory-swap`, `--cpus`, `--pids-limit`: without them a run
+  can take what the rest of the machine needs. A tool may use up to 2 GiB of
+  address space, and a hand-made 5 MiB CBOM used about 700 MiB. With
+  three such runs at once the container used 1.2 to 1.5 GiB. When the limit is
+  reached the kernel ends the tool, the run is answered `limit` (`killed`) and
+  not counted, and the service goes on. With 3 runs at once on 3 CPUs, 19 accounts that each sent a
+  2.5 MiB CBOM with answers at the same moment waited 11 s at the 95th
+  percentile (16 s with 2 and 2).
 - `--tmpfs /tmp`: each run's uploaded CBOM, answers file and tool outputs are
   written to a directory here, in memory, and deleted when the run ends.
 - `-p 127.0.0.1:8080:8080`: reachable only by the reverse proxy on the same
@@ -285,8 +295,8 @@ cbom.example.org {
     `CBOM_HOST_TMPFS_MARGIN_BYTES` (default 8 MiB), and has that much free for
     the slots not in use. At start-up the service refuses to run when the
     temporary area is smaller than that requirement, and removes stale
-    `run-`/`probe-` directories left by a killed process. With 2 slots,
-    `--tmpfs /tmp:...,size=64m` is enough; raise it with the slots.
+    `run-`/`probe-` directories left by a killed process. With 4 slots
+    or fewer, `--tmpfs /tmp:...,size=64m` is enough; raise it with the slots.
   - `files`: the users file (and, with billing on, the accounts file) can be
     read.
   - `stopping`: the service is not shutting down.
