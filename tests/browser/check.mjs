@@ -372,9 +372,11 @@ check("it has an interface for each protocol of the CBOM, its blanks empty, and 
 // one bom-ref twice, one that names nothing, one that is no algorithm, and a suite list that is not a list
 const suites = await js(`(() => { const alg = (r) => ({ type: "cryptographic-asset", name: r, "bom-ref": r, cryptoProperties: { assetType: "algorithm" } });
   const proto = (r, cipherSuites) => ({ type: "cryptographic-asset", name: r, "bom-ref": r, cryptoProperties: { assetType: "protocol", protocolProperties: { type: "tls", cipherSuites } } });
-  return JSON.stringify(answersSkeleton({ components: [alg("kem"), alg("aes"), alg("unused"),
-    proto("tls", [{ algorithms: ["kem", "aes"] }, { algorithms: ["aes", "gone", "tls"] }, null]), proto("odd", "x")] }, "now").interfaces.map((i) => i.uses)); })()`);
-check("it starts with the algorithms the interface's own cipher suites name", suites === '[[{"bom-ref":"kem"},{"bom-ref":"aes"}],[]]', suites);
+  const a = answersSkeleton({ components: [alg("kem"), alg("aes"), alg("unused"),
+    proto("tls", [{ algorithms: ["kem", "aes"] }, { algorithms: ["aes", "gone", "tls"] }, null]), proto("odd", "x")] }, "now");
+  return JSON.stringify([a.interfaces.map((i) => i.uses), a.$comment.split("only what it uses: ")[1]]); })()`);
+check("it shows what the cipher suites offer and never fills it in as used",
+      suites === JSON.stringify([[[], []], '{"interface-1":[{"bom-ref":"kem"},{"bom-ref":"aes"}]}']), suites);
 const subjects = JSON.parse(await js(`JSON.stringify([
   { metadata: { component: { name: "a" } } }, { metadata: { component: { name: "a", purl: "pkg:generic/a@1", properties: [{ name: "pkic:profile:subjectType", value: "product" }] } } },
   { inventories: [{ subject: { name: "a", identifiers: [{}] }, components: [{ type: "cryptographic-asset", name: "TLS", cryptoProperties: { assetType: "protocol" } }] }] },
