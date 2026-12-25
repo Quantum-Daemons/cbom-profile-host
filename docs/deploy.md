@@ -254,7 +254,9 @@ docker run -d --name cbom-profile-host --restart unless-stopped \
   reached the kernel ends the tool, the run is answered `limit` (`killed`) and
   not counted, and the service goes on. With 3 runs at once on 3 CPUs, 19 accounts that each sent a
   2.5 MiB CBOM with answers at the same moment waited 11 s at the 95th
-  percentile (16 s with 2 and 2).
+  percentile (16 s with 2 and 2) on a fast desktop machine. One such run took
+  1.7 s there and 3.6 s on a small virtual server, so expect about twice
+  these times on one.
 - `--tmpfs /tmp`: each run's uploaded CBOM, answers file and tool outputs are
   written to a directory here, in memory, and deleted when the run ends.
 - `-p 127.0.0.1:8080:8080`: reachable only by the reverse proxy on the same
