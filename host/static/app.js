@@ -102,24 +102,27 @@ function answersSkeleton(cbom, now) {
   const blank = { interfaceType: "", endpointRoles: { client: "", server: "" }, uses: [] };
   const list = (x) => Array.isArray(x) ? x : [];
   const algorithms = new Set(crypto.filter((c) => kind(c) === "algorithm").map((c) => c["bom-ref"]));
-  // The algorithms the protocol's own cipher suites name: scanner_to_profile.py does not read those links.
-  const suiteUses = (c) => [...new Set(list((c.cryptoProperties.protocolProperties || {}).cipherSuites)
+  // The algorithms the protocol's own cipher suites name. The profile reads them as what the interface can offer, not as
+  // what it uses, so they are shown to the producer and never filled in.
+  const offered = (c) => [...new Set(list((c.cryptoProperties.protocolProperties || {}).cipherSuites)
     .flatMap((s) => list((s || {}).algorithms)))].filter((r) => r && algorithms.has(r)).map((r) => ({ "bom-ref": r }));
   const protocols = crypto.filter((c) => kind(c) === "protocol");
+  const offers = Object.fromEntries(protocols.map((c, i) => ["interface-" + (i + 1), offered(c)]).filter(([, o]) => o.length));
   const answers = {
     $comment: "Fill in every \"\" and delete what does not apply. interfaceType: management, service, interconnect, " +
       "peer or storage. lifecycleStage: intended, implemented, configured or observed. coverage: all, all-external or " +
       "partial. subject.type: product, deployment, service or system. subject.identifier: a package URL (pkg:...) for a " +
       "product, a tag URI (tag:...) for the others. absent: only if no interface is for management; the value says why: " +
-      "no-configuration-surface, configured-out-of-band, not-applicable-to-subject or not-reached. uses: which algorithms " +
-      "the interface uses; it starts with those its cipher suites name in the CBOM. All of them: " +
-      JSON.stringify(crypto.filter((c) => kind(c) === "algorithm").map(named)),
+      "no-configuration-surface, configured-out-of-band, not-applicable-to-subject or not-reached. uses: which of these " +
+      "algorithms the interface uses: " + JSON.stringify(crypto.filter((c) => kind(c) === "algorithm").map(named)) +
+      (Object.keys(offers).length ? ". The cipher suites in the CBOM say only what an interface can offer, so copy to " +
+        "uses only what it uses: " + JSON.stringify(offers) : ""),
     producer: { name: "", timestamp: now },
     lifecycleStage: "",
     coverage: "",
     absent: { "management-interface": "" },
     interfaces: protocols.length
-      ? protocols.map((c, i) => ({ "bom-ref": "interface-" + (i + 1), name: c.name, scannerElement: named(c), ...blank, uses: suiteUses(c) }))
+      ? protocols.map((c, i) => ({ "bom-ref": "interface-" + (i + 1), name: c.name, scannerElement: named(c), ...blank }))
       : [{ "bom-ref": "interface-1", name: "", ...blank }],
   };
   // The profile reads the subject's type and identifier from fields of its own and the purl, not from "type" and "name".
