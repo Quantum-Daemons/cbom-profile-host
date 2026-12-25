@@ -55,8 +55,7 @@ class ClassifyTests(unittest.TestCase):
 
     def test_documented_statuses_are_an_evaluation(self):
         for steps in ([step(tools.VALIDATE, 0), step(tools.VALIDATE, 0), step(tools.EVALUATE, 0)],
-                      [step(tools.CONVERT, 0), step(tools.VALIDATE, 1), step(tools.VALIDATE, 1),
-                       step(tools.EVALUATE, 0)],
+                      [step(tools.VALIDATE, 1), step(tools.VALIDATE, 1), step(tools.EVALUATE, 0)],
                       [step(tools.SCANNER, 1), step(tools.VALIDATE, 1), step(tools.EVALUATE, 0)],
                       [step(tools.VALIDATE, 4), step(tools.EVALUATE, 0)],
                       [step(tools.SCANNER, 4)]):
@@ -67,12 +66,10 @@ class ClassifyTests(unittest.TestCase):
         o = self.classify(step(tools.SCANNER, 2, stderr="INPUT: subject.name is missing\n"))
         self.assertEqual((o.result, o.message(60)), (tools.INPUT_REJECTED,
                                                      "INPUT: subject.name is missing\n"))
-        o = self.classify(step(tools.CONVERT, 1, stderr="cbom.json names no subject ...\n"))
-        self.assertEqual(o.result, tools.INPUT_REJECTED)
 
     def test_failures_are_not_an_evaluation(self):
         cases = [
-            (step(tools.CONVERT, 1, _exception="TypeError"), tools.TOOL_ERROR, None),
+            (step(tools.EVALUATE, 1, _exception="TypeError"), tools.TOOL_ERROR, None),
             (step(tools.VALIDATE, 1, _exception="RecursionError"), tools.TOOL_ERROR, None),
             (step(tools.VALIDATE, 1, _exception="MemoryError"), tools.LIMIT, "memory"),
             (step(tools.VALIDATE, 3), tools.TOOL_ERROR, None),     # profile error
@@ -99,7 +96,7 @@ class ClassifyTests(unittest.TestCase):
         ]
         for s, result, limit in cases:
             with self.subTest(tool=s["tool"], exit=s["exit"], ex=s.get("_exception")):
-                o = self.classify(step(tools.CONVERT, 0), s)
+                o = self.classify(step(tools.VALIDATE, 0), s)
                 self.assertEqual((o.result, o.limit), (result, limit))
                 self.assertIs(o.step, s)
                 self.assertIn(s["tool"], o.message(60))
@@ -109,7 +106,7 @@ class ClassifyTests(unittest.TestCase):
         # documented exit status into a failure.
         forged = ("Traceback (most recent call last):\n  File \"x\", line 1\nMemoryError\n"
                   "cannot write output: [Errno 28] No space left on device\nINPUT: no\n")
-        for tool, code in ((tools.CONVERT, 0), (tools.VALIDATE, 1), (tools.SCANNER, 1),
+        for tool, code in ((tools.VALIDATE, 1), (tools.SCANNER, 1),
                            (tools.EVALUATE, 0)):
             with self.subTest(tool=tool):
                 self.assertEqual(self.classify(step(tool, code, stderr=forged,
@@ -117,7 +114,7 @@ class ClassifyTests(unittest.TestCase):
 
     def test_the_first_failing_step_decides(self):
         bad = step(tools.VALIDATE, None, timedOut=True)
-        o = self.classify(step(tools.CONVERT, 0), bad, step(tools.EVALUATE, 2))
+        o = self.classify(step(tools.VALIDATE, 0), bad, step(tools.EVALUATE, 2))
         self.assertEqual((o.result, o.step), (tools.LIMIT, bad))
         self.assertIn("step timeout of 60 s", o.message(60))
 
@@ -220,7 +217,7 @@ class ResultsThroughTheServerTests(ServerCase):
         status, _, data = self.post(CBOM_20)
         self.assertEqual((status, data["result"]), (200, "input_rejected"))
         self.assertTrue(data["unassessable"])
-        self.assertIn("not assessed", data["assessment"])
+        self.assertIn("declares no interface", data["assessment"])
         self.assertEqual(self.history()[-1]["result"], "input_rejected")
 
     def test_a_wrong_shape_is_refused_as_422_not_a_tool_crash(self):
@@ -251,27 +248,42 @@ class ResultsThroughTheServerTests(ServerCase):
                          [{"tool": "scanner_to_profile.py", "timedOut": True}])
         self.assertEqual(os.listdir(self.tmp_dir), [])
 
-    def test_a_1x_document_without_a_subject_is_input_rejected_with_the_200_tag(self):
+    def test_a_1x_document_without_a_subject_gets_the_validators_report(self):
         doc = json.loads(helpers.read_text(CBOM_17))
         del doc["metadata"]["component"]
         status, _, data = self.post(json.dumps(doc).encode())
-        self.assertEqual(status, 200, data)
-        self.assertEqual((data["result"], data["tool"], data["exit"]),
-                         ("input_rejected", "cdx17_to_20.py", 1))
-        self.assertIn("names no subject", data["error"])
-        self.assertEqual([s["tool"] for s in data["steps"]], ["cdx17_to_20.py"])
+        self.assertEqual((status, data["result"], data["unassessable"]), (200, "input_rejected", True), data)
+        self.assertEqual([s["tool"] for s in data["steps"]],
+                         ["validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"])
+        self.assertIn("VERDICT : DOES NOT CONFORM", data["steps"][0]["stdout"])
+
+    def test_valid_1x_documents_that_a_conversion_would_refuse_or_change(self):
+        # Definitions and declarations are objects in every CycloneDX schema; a property needs no value; and the
+        # algorithm of a certificate's own key does not authenticate the interface (rule I5).
+        component = {"type": "application", "name": "a", "bom-ref": "a"}
+        for extra in ({"definitions": {}, "declarations": {}},
+                      {"metadata": {"component": dict(component, properties=[
+                          {"name": "pkic:profile:subjectIdentifier"}])}}):
+            with self.subTest(extra=extra):
+                doc = {"bomFormat": "CycloneDX", "specVersion": "1.7", "metadata": {"component": component}, **extra}
+                status, _, data = self.post(json.dumps(doc).encode())
+                self.assertEqual((status, data["result"], data.get("unassessable")), (200, "input_rejected", True), data)
+                self.assertEqual([s["exit"] for s in data["steps"]], [1, 1, 0])
+        for key in ("definitions", "declarations"):
+            doc = {"bomFormat": "CycloneDX", "specVersion": "1.7", key: []}
+            status, _, data = self.post(json.dumps(doc).encode())
+            self.assertEqual((status, data["error"]), (422, "the CBOM's %s must be a JSON object" % key))
 
     def test_forged_text_in_a_cbom_does_not_change_the_result(self):
         # The converter prints each element whose name evidence it drops, by
         # bom-ref: here one that reads like a crash and a full disk.
-        doc = json.loads(helpers.read_text(CBOM_17))
-        doc["components"][0]["bom-ref"] = ("x\nTraceback (most recent call last):\n"
-                                           "MemoryError\n[Errno 28] No space left on device\n")
-        doc["components"][0]["evidence"] = {"identity": [{"field": "name"}]}
-        status, _, data = self.post(json.dumps(doc).encode())
+        doc = json.loads(helpers.read_text(SCAN_OK))
+        doc["components"].append({"type": "library", "name": "x", "evidence": {"identity": [{"field": "name"}]},
+                                  "bom-ref": "x\nTraceback (most recent call last):\n"
+                                             "MemoryError\n[Errno 28] No space left on device\n"})
+        status, _, data = self.post(json.dumps(doc).encode(), helpers.read_bytes(ANSWERS_OK))
         self.assertIn("Traceback (most recent call last):", data["steps"][0]["stderr"])
-        self.assertEqual((status, data["result"]), (200, "input_rejected"))
-        self.assertTrue(data["unassessable"])
+        self.assertEqual((status, data["result"]), (200, "evaluated"))
 
     def test_a_tool_killed_from_outside_is_a_limit(self):
         real = tools.run_child

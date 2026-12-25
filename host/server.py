@@ -194,8 +194,7 @@ def _validate_cbom_shape(doc):
             and not isinstance(doc["metadata"]["component"], dict):
         fail("metadata.component", "a JSON object")
     for key in ("components", "services", "dependencies", "compositions",
-                "externalReferences", "properties", "annotations", "declarations",
-                "definitions"):
+                "externalReferences", "properties", "annotations"):
         if key in doc:
             value = doc[key]
             if not isinstance(value, list):
@@ -203,6 +202,9 @@ def _validate_cbom_shape(doc):
             for item in value:
                 if not isinstance(item, dict):
                     fail(key, "a JSON array of objects")
+    for key in ("declarations", "definitions"):
+        if key in doc and not isinstance(doc[key], dict):
+            fail(key, "a JSON object")
     if "inventories" in doc:
         inv = doc["inventories"]
         if not isinstance(inv, list):
@@ -407,7 +409,7 @@ class App:
         cbom = (b'{"bomFormat":"CycloneDX","specVersion":"1.7","metadata":'
                 b'{"component":{"type":"application","name":"synthetic"}}}')
         try:
-            steps = tools.run_pipeline(self.toolset, self.sandbox, cbom, "1.7", None,
+            steps = tools.run_pipeline(self.toolset, self.sandbox, cbom, None,
                                        history_mod.today_utc().isoformat(),
                                        self.cfg.step_timeout_seconds, self.cfg.tmp_dir or None)
         except tools.NoSpace:
@@ -877,7 +879,7 @@ class App:
                 policies.check(policy, self.toolset.path(tools.POLICY))
             except ValueError as exc:
                 raise HTTPError(422, "the policy: %s" % exc, "input_rejected") from None
-        return cbom_raw, spec, answers_raw, policy_raw, product_id
+        return cbom_raw, answers_raw, policy_raw, product_id
 
     def _busy(self, refused):
         return HTTPError(refused.status, refused.message, refused.result, refused.retry_after)
@@ -963,7 +965,7 @@ class App:
             except Refused as refused:
                 raise self._busy(refused) from None
             # Only now, holding a run slot, is the upload read.
-            cbom_raw, spec, answers_raw, policy_raw, product_id = self._upload(
+            cbom_raw, answers_raw, policy_raw, product_id = self._upload(
                 _read(environ, length, "input_rejected"))
             if product_id is not None:
                 known = [p["id"] for p in self.products.list(name) if product_id in (p["id"], p["name"])]
@@ -987,7 +989,7 @@ class App:
                 self.accounts.release(name)
                 reserved = None
             date = history_mod.today_utc().isoformat()
-            steps, abandoned = self._pipeline(environ, cbom_raw, answers_raw, policy_raw, spec, date)
+            steps, abandoned = self._pipeline(environ, cbom_raw, answers_raw, policy_raw, date)
             del cbom_raw, answers_raw, policy_raw
             if abandoned:
                 log.info("evaluation %s: client disconnected, run abandoned", request_id)
@@ -1007,7 +1009,7 @@ class App:
             if reserved is not None:
                 self.accounts.release(reserved)
 
-    def _pipeline(self, environ, cbom_raw, answers_raw, policy_raw, spec, date):
+    def _pipeline(self, environ, cbom_raw, answers_raw, policy_raw, date):
         """Run the tools in a worker so a client disconnect can stop them."""
         done = threading.Event()
         state = {}
@@ -1017,7 +1019,7 @@ class App:
             tools.set_cancel_group(group)
             try:
                 state["steps"] = tools.run_pipeline(
-                    self.toolset, self.sandbox, cbom_raw, spec, answers_raw, date,
+                    self.toolset, self.sandbox, cbom_raw, answers_raw, date,
                     self.cfg.step_timeout_seconds, self.cfg.tmp_dir or None, policy_raw)
             except BaseException as exc:
                 state["exc"] = exc
@@ -1103,8 +1105,8 @@ class App:
             return _json(422, body, headers)
         if unassessable:
             body["unassessable"] = True
-            body["assessment"] = ("not assessed: the CBOM declares no interfaces; "
-                                  "an empty summary is not a finding")
+            body["assessment"] = ("the CBOM declares no interface, which the profile requires; "
+                                  "nothing about an interface was assessed, and the run is not counted")
         if result == tools.EVALUATED:
             body["steps"] = self._shown(steps)
             return _json(200, body, headers)

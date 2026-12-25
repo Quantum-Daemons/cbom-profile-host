@@ -292,10 +292,10 @@ check("Enter opens a tab, and Back returns to the one before", byKey && await wa
 await view("check");
 
 // 3. A run with each fixture, and one with answers. The first two declare no
-// interface, so the page must say that they were not assessed.
-const notAssessed = "The input was refused (not counted).";
-const CONVERT = "Convert to CycloneDX 2.0", ANSWERS = "Add your answers", PROFILE = "Check against the profile", DATA = PROFILE + ", as data", POLICY = "Evaluate the algorithm policy";
-const fixtureRuns = [[join(fixtures, "tls-lab-x25519.cdx-1.7.json"), null, notAssessed, [CONVERT, PROFILE, DATA, POLICY]],
+// interface, so the page must say so and that nothing was assessed.
+const notAssessed = "No interface is declared (not counted).";
+const ANSWERS = "Add your answers", PROFILE = "Check against the profile", DATA = PROFILE + ", as data", POLICY = "Evaluate the algorithm policy";
+const fixtureRuns = [[join(fixtures, "tls-lab-x25519.cdx-1.7.json"), null, notAssessed, [PROFILE, DATA, POLICY]],
                      [join(fixtures, "pki-lab-mldsa44.cdx-2.0.json"), null, notAssessed, [PROFILE, DATA, POLICY]],
                      [join(scannerFixtures, "source-scan-1.6.cdx.json"), join(scannerFixtures, "answers-complete.json"), "Done",
                       [ANSWERS, PROFILE, DATA, POLICY]]];

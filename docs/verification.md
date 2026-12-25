@@ -25,7 +25,7 @@ the run must not count. The unit suite also runs the rest of the gates:
 | 12 | Nesting 100,000 | 422, `input_rejected`, "nested too deeply"; unchanged |
 | 13 | Nesting 5,000 | 422, `input_rejected`, "nested too deeply"; unchanged |
 | 14 | Wrong shape (metadata array, inventories number) | 422, `input_rejected`, "metadata must be a JSON object" / "inventories must be a JSON array" |
-| 15 | 1.6 without a subject | 200, `input_rejected`, converter message "names no subject", tool `cdx17_to_20.py`, exit 1; no charge |
+| 15 | A CBOM without an interface | 200, `input_rejected`, `unassessable`, "declares no interface", the validator's report; no charge |
 | 16 | Scanner refuses answers | 422, `input_rejected`, `INPUT:` message unchanged, tool `scanner_to_profile.py`, exit 2; no charge |
 | 17 | Step timeout | 200, `limit`, "step timeout of 60 s"; history step has `timedOut` and no `exit`; no charge |
 | 18 | Same account second request; another account waits | Second gets 429 `limit`; other gets 503 `limit` "no run slot was free"; `/healthz` stays 200; later request is 200 |

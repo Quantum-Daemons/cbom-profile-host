@@ -68,7 +68,7 @@ class NoOutboundTests(unittest.TestCase):
         status, _, data = self.call("POST", "/api/evaluate", {"cbom": b64(CBOM_17), "answers": None},
                                     cookie)
         self.assertEqual(status, 200, data)
-        self.assertEqual(len(data["steps"]), 4)
+        self.assertEqual(len(data["steps"]), 3)
         # With an answers file, scanner_to_profile.py runs as well.
         status, _, data = self.call("POST", "/api/evaluate", {
             "cbom": b64(os.path.join(SCANNER_FIXTURES, "source-scan-1.6.cdx.json")),

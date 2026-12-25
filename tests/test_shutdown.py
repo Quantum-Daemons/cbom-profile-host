@@ -24,7 +24,7 @@ import test_results
 
 def sleeper(seconds):
     """A run_pipeline whose one step is a real child that sleeps."""
-    def run(toolset, sandbox, cbom, spec, answers, date, timeout, tmp_root=None, policy_bytes=None):
+    def run(toolset, sandbox, cbom, answers, date, timeout, tmp_root=None, policy_bytes=None):
         work = tempfile.mkdtemp(dir=tmp_root)
         try:
             script = os.path.join(work, "tool.py")

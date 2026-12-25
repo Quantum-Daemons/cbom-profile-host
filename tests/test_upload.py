@@ -120,8 +120,8 @@ class AcceptedShapesTests(ServerCase):
         cookie = self.login()
         seen = []
 
-        def fake(toolset, sandbox, cbom_bytes, spec, answers, date, timeout, tmp_root=None, policy_bytes=None):
-            seen.append((spec, cbom_bytes, answers))
+        def fake(toolset, sandbox, cbom_bytes, answers, date, timeout, tmp_root=None, policy_bytes=None):
+            seen.append((json.loads(cbom_bytes)["specVersion"], cbom_bytes, answers))
             return helpers.verdict_steps()
 
         with mock.patch.object(tools, "run_pipeline", side_effect=fake):

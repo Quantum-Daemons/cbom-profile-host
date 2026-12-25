@@ -17,7 +17,7 @@ Every run that reaches the tools gets one result type (`host/tools.py`,
 | `result` | Status | Counted |
 |---|---|---|
 | `evaluated`: every step ended with one of its tool's documented statuses, whether the CBOM conforms or not (the validator's `REFUSED` verdict, exit 4, is a verdict too) | 200 | yes |
-| `input_rejected`: `scanner_to_profile.py` refused the input (422, stderr starting `INPUT: `); or `cdx17_to_20.py` refused a documented input (200 with the tag); or the CBOM declares no interfaces (200 with the tag, `unassessable: true`, assessment "not assessed") | 422 or 200 | no |
+| `input_rejected`: `scanner_to_profile.py` refused the input (422, stderr starting `INPUT: `); or the CBOM declares no interfaces (200 with the tag, `unassessable: true`, assessment "not assessed") | 422 or 200 | no |
 | `tool_error`: an uncaught exception, an undocumented exit status, or a signal other than the limits' | 200 | no |
 | `limit`: the step timeout, the CPU time, memory or file size limit, or the client disconnecting and the tools being stopped | 200 (503 abandoned when the client disconnected) | no |
 | `infra_failure`: the sandbox could not start a tool, space ran out, the service was stopping, or the run's record could not be written | 200 with the tag; 503 with `Retry-After` when stopping or storage is full | no |

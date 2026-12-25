@@ -72,7 +72,7 @@ def main(base, password_file, repo):
     check("a CBOM alone is unassessable", status == 200
           and r.get("result") == "input_rejected" and r.get("unassessable") is True
           and [x["tool"] for x in r["steps"]] ==
-          ["cdx17_to_20.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"],
+          ["validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"],
           status)
 
     status, r = call("POST", "/api/evaluate",

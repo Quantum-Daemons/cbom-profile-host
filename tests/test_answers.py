@@ -118,7 +118,7 @@ class AnswersEndToEndTests(ServerCase):
                           "evaluate_policy.py"])
         scanner, text, report, policy = data["steps"]
         # The 1.6 upload goes to the converter as it is: it has no subject, which
-        # cdx17_to_20.py's command line refuses and the answers supply.
+        # the answers supply.
         self.assertEqual(scanner["args"], ["cbom.json", "answers.json", "cbom-profile.json",
                                            "--profile", "profile-interface-disclosure.rules.json"])
         self.assertEqual(scanner["exit"], 0, scanner["stderr"])
@@ -165,7 +165,7 @@ class AnswersEndToEndTests(ServerCase):
         self.assertIn("VERDICT : DOES NOT CONFORM", scanner["stdout"])
         self.assertIn("from the scan: nothing; every interface fact is the producer's answer",
                       scanner["stdout"])
-        # The converter, not a separate cdx17_to_20.py step, read the 1.7 document.
+        # The converter read the 1.7 document itself.
         self.assertIn("identity evidence for the name is dropped", scanner["stderr"])
         self.assertIn("outputFile", scanner)
         self.assertEqual(data["steps"][2]["exit"], 1)
@@ -229,7 +229,7 @@ class AnswersEndToEndTests(ServerCase):
         toolset = self.app.toolset
         blind = tools.Sandbox.detect(allow_none=False, read_only=[toolset.dir])
         self.assertEqual(blind.mode, "confined", blind.detail)
-        steps = tools.run_pipeline(toolset, blind, helpers.read_bytes(SCAN_16), "1.6", raw,
+        steps = tools.run_pipeline(toolset, blind, helpers.read_bytes(SCAN_16), raw,
                                    "2026-12-14", 60, self.tmp_dir)
         self.assertEqual(steps[0]["exit"], 0, steps[0]["stderr"])
         self.assertEqual(os.listdir(self.tmp_dir), [])
