@@ -58,11 +58,12 @@ def clean_entry(entry):
                 out[key] = counts
         steps.append(out)
     kept = {"sha256": entry["sha256"], "date": entry["date"], "toolCommit": entry["toolCommit"]}
-    if "answersSha256" in entry:
-        value = entry["answersSha256"]
-        if not (isinstance(value, str) and HEX64.match(value)):
-            raise ValueError("not a history entry")
-        kept["answersSha256"] = value
+    for key in ("answersSha256", "policySha256"):
+        if key in entry:
+            value = entry[key]
+            if not (isinstance(value, str) and HEX64.match(value)):
+                raise ValueError("not a history entry")
+            kept[key] = value
     if entry.get("result") in RESULTS:
         kept["result"] = entry["result"]
     if isinstance(entry.get("requestId"), str) and REQUEST_ID.match(entry["requestId"]):

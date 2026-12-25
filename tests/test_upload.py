@@ -120,7 +120,7 @@ class AcceptedShapesTests(ServerCase):
         cookie = self.login()
         seen = []
 
-        def fake(toolset, sandbox, cbom_bytes, spec, answers, date, timeout, tmp_root=None):
+        def fake(toolset, sandbox, cbom_bytes, spec, answers, date, timeout, tmp_root=None, policy_bytes=None):
             seen.append((spec, cbom_bytes, answers))
             return helpers.verdict_steps()
 

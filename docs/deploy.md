@@ -28,12 +28,17 @@ runs, or the schema files, are missing.
 
 ## What a run does
 
-`POST /api/evaluate` takes `{"cbom": <base64>, "answers": <base64> or null}`
+`POST /api/evaluate` takes `{"cbom": <base64>, "answers": <base64> or null,
+"policy": <base64> or null}`
 (after a login; the page sends it). The CBOM is CycloneDX 1.6, 1.7 or 2.0 as
 JSON, at most `CBOM_HOST_MAX_CBOM_BYTES`; the answers file is described in
 pkic/cbom's `docs/methodology/scanner-to-profile.md`, at most
-`CBOM_HOST_MAX_ANSWERS_BYTES` (256 KiB). Each is written to the run's
-temporary directory as `cbom.json` and `answers.json`.
+`CBOM_HOST_MAX_ANSWERS_BYTES` (256 KiB). The policy, at most as large, takes
+the place of the working group's example for `evaluate_policy.py`; it is
+pkic/cbom's format with the method `algorithm-transition`, and may name no
+file but the pinned classification set (`host/policies.py` refuses the rest
+with 422 before a tool runs). Each is written to the run's temporary
+directory as `cbom.json`, `answers.json` and `policy.json`.
 
 | Upload | Steps, in order |
 |---|---|
@@ -104,7 +109,7 @@ admitted, a `requestId` (also in `X-Request-Id`):
   readiness check fails (with `Retry-After`). Nothing is kept of these.
 
 The history entry has the same fields for every run that reached the tools:
-the SHA-256 of the CBOM and of the answers file, the date, the tool commit,
+the SHA-256 of the CBOM, the answers file and the policy, the date, the tool commit,
 the result type, the request id, and each tool's exit status (and
 `timedOut` when the step timeout stopped it), with the counts read from the
 validator's `--json` report and the policy evaluator's summary.
@@ -337,9 +342,17 @@ The evaluation service answers 404 for `/fastspring`.
 
 `python -m host.backup backup <data_dir> <archive.tar.gz>` writes the users
 file, accounts, history, ledger, products, idempotency and the FastSpring
-product map to a mode-600 tar.gz archive and prints its SHA-256. Run it from
-the same image with the data volume mounted (for example a daily cron on the
-host; keep the archive off the data volume). `restore <archive.tar.gz>
+product map to a mode-600 tar.gz archive and prints its SHA-256. `deploy/backup.sh`
+runs it for a container, from that container's image, and keeps 14 days of
+copies outside the data volume; the privacy notice says so. A daily cron on
+the host:
+
+```
+40 4 * * * sh <repo>/deploy/backup.sh
+```
+
+Copy the archives to another machine too if the host itself must be
+replaceable. `restore <archive.tar.gz>
 <new_dir>` accepts only regular files and directories whose names stay inside
 the target, refuses a non-empty target, and prints what it restored; restore
 into a new or empty volume, not over the live data directory. A restore test

@@ -5,7 +5,7 @@ not legal advice; the privacy notice is pending review by a professional
 before paid service opens.
 """
 
-TERMS_VERSION = "2026-12-25b"
+TERMS_VERSION = "2026-12-25c"
 
 
 def legal_html():
@@ -25,10 +25,10 @@ No paid orders are accepted and billing is switched off.</p>
 <section aria-labelledby="terms">
 <h2 id="terms">Terms of service</h2>
 <ul>
-<li>What is kept after a run: the SHA-256 of the CBOM and of the answers file when sent, the UTC date,
+<li>What is kept after a run: the SHA-256 of the CBOM, and of the answers file and your policy when sent, the UTC date,
 the tool commit, each tool's exit status and the counts read from its output. Uploaded files are deleted
 once the run has been read. Evaluation history can be deleted by the account holder; the billing record
-(counts, result type and account) remains and holds no CBOM, answers file or SHA-256.</li>
+(counts, result type and account) remains and holds no CBOM, answers file, policy or SHA-256.</li>
 <li>Retention: history entries are kept for 365 days by default; an account may choose a shorter period.
 The billing record is kept separately for the operator's tax and accounting needs.</li>
 <li>The service reports the pinned pkic/cbom tools' output. It does not give migration advice, ranking or a
@@ -63,14 +63,16 @@ we make for export control.</li>
 <li>Your history: for each check, the SHA-256 of the files you sent, the date, the tool commit, the exit statuses, the
 counts and the result. It is there for you; you decide how long it is kept, up to 365 days.</li>
 <li>The billing record: for each check, the account, the time, a random id, the result, the credit it used, any
-Idempotency-Key you sent and the id of the API token used. It holds no CBOM, answers file, SHA-256 or finding. It
+Idempotency-Key you sent and the id of the API token used. It holds no file, SHA-256 or finding. It
 stays when you delete your history or close the account, for our accounts.</li>
 <li>When you close the account, your login, details, history and tokens are deleted. For an organization outside Japan
 each record of our check stays, with the name and country it was about, as evidence of that check.</li>
+<li>A copy of all this is made every day and kept for 14 days on the same server, to restore the service after a
+failure. What you delete is gone from the copies after 14 days.</li>
 </ul>
 <h3>What we do not keep</h3>
 <ul>
-<li>The content of the CBOM and the answers file: both are deleted once the tools have read them.</li>
+<li>The content of the CBOM, the answers file and your own policy: they are deleted once the tools have read them.</li>
 <li>A record of who visits: the service logs a request's method, path and status, not your IP address, and the web
 server in front of it keeps no access log. An error entry of that server can contain an address.</li>
 </ul>

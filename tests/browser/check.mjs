@@ -398,6 +398,32 @@ for (const w of [320, 375, 1280]) {
   await shot(`04-refused-${w}`);
 }
 
+// The user's own policy: the verdicts are by it, and one that names a file is refused before a tool runs.
+await viewport(1280);
+const ownPolicy = JSON.parse(readFileSync(join(scannerFixtures, "../../../docs/methodology/policies/policy-algorithm-transition.policy.json"), "utf8"));
+Object.assign(ownPolicy, { policyId: "my.policy", version: "1", schedule: [
+  { when: { quantumVulnerable: true }, disallowedAfter: "2020-12-31" }, { when: { quantumVulnerable: false }, status: "acceptable" }] });
+writeFileSync(join(shots, "own.policy.json"), JSON.stringify(ownPolicy));
+writeFileSync(join(shots, "file.policy.json"), JSON.stringify({ ...ownPolicy, classificationSource: { file: "/etc/hostname" } }));
+await setFile("#cbom-file", join(scannerFixtures, "source-scan-1.6.cdx.json"));
+await setFile("#answers-file", join(scannerFixtures, "answers-complete.json"));
+await setFile("#policy-file", join(shots, "own.policy.json"));
+await js(`document.getElementById("run-form").requestSubmit()`);
+const byOwn = await waitFor(`document.getElementById("report-findings").textContent.includes("By your own policy, on ")`, 120000);
+await waitFor(`document.querySelectorAll("#history-table tbody tr").length === ${n + 1}`, 10000);
+const own = await js(`({ statuses: [...document.querySelectorAll("#report-findings table:last-of-type tbody tr")].map((r) => r.cells[3].textContent),
+  head: document.getElementById("report").textContent.includes("SHA-256 of your policy"), files: document.querySelector("#history-table tbody tr td[data-label='Files and rules']").textContent })`);
+check("a run with the user's own policy says so, judges by it and keeps its SHA-256",
+      byOwn && own.head && own.statuses.includes("disallowed") && !own.statuses.includes("deprecated") && /Your policy [0-9a-f]{12}…[0-9a-f]{64}/.test(own.files), JSON.stringify(own));
+n += 1;
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`a run with a policy at ${w}px`); await shot(`05-policy-${w}`); }
+await setFile("#policy-file", join(shots, "file.policy.json"));
+await js(`document.getElementById("run-form").requestSubmit()`);
+check("a policy that names a file of its own is refused, with the reason",
+      await waitFor(`document.getElementById("run-error").textContent.includes("classificationSource must be the one")`, 20000),
+      await js(`document.getElementById("run-error").textContent`));
+await setFile("#policy-file", null);
+
 // Keyboard on the application: walk through it and check every focus ring.
 for (const name of ["check", "history", "guide", "account"]) {
   await viewport(name === "guide" ? 320 : 1280);

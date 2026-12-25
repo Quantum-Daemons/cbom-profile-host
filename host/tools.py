@@ -784,7 +784,7 @@ def _no_space(exc):
 
 
 def run_pipeline(toolset, sandbox, cbom_bytes, spec_version, answers_bytes, date,
-                 timeout, tmp_root=None):
+                 timeout, tmp_root=None, policy_bytes=None):
     """Run the tools on one upload and return their steps, in order.
 
     Without answers, a 1.x CBOM is converted with cdx17_to_20.py, and the
@@ -798,7 +798,11 @@ def run_pipeline(toolset, sandbox, cbom_bytes, spec_version, answers_bytes, date
     uncaught exception, a signal, the step timeout): such a run is not an
     evaluation, and the steps after it would only use the time.
 
-    The uploaded CBOM and answers are written only to a temporary directory,
+    policy_bytes, already checked (policies.py), takes the place of the
+    working group's example policy; the pinned classification set is put
+    beside it, where the evaluator looks for the set a policy names.
+
+    The uploaded CBOM, answers and policy are written only to a temporary directory,
     which is removed before this function returns. Raises NoSpace when that
     directory cannot be made or written."""
     steps = []
@@ -813,12 +817,16 @@ def run_pipeline(toolset, sandbox, cbom_bytes, spec_version, answers_bytes, date
             _write(os.path.join(work, "cbom.json"), cbom_bytes)
             if answers_bytes is not None:
                 _write(os.path.join(work, "answers.json"), answers_bytes)
+            if policy_bytes is not None:
+                _write(os.path.join(work, "policy.json"), policy_bytes)
+                shutil.copyfile(toolset.path(CLASSIFICATION), os.path.join(work, os.path.basename(CLASSIFICATION)))
         except OSError as exc:
             if _no_space(exc):
                 raise NoSpace() from None
             raise
         doc = "cbom.json"
-        profile, policy = toolset.path(PROFILE), toolset.path(POLICY)
+        profile = toolset.path(PROFILE)
+        policy = toolset.path(POLICY) if policy_bytes is None else "policy.json"
 
         def step(tool, args, output_file=None, output_on=(0,)):
             result = run_child(sandbox, _python(toolset, tool, *args), work, timeout)

@@ -204,6 +204,10 @@ function renderStatus(s) {
   doc.href = "https://github.com/pkic/cbom/blob/" + ref + "/docs/methodology/scanner-to-profile.md";
   byId("answers-note").replaceChildren("What only the producer knows about the CBOM's subject and interfaces, as JSON, " +
     "at most " + size(s.limits.answersBytes) + ". ", doc);
+  const example = el("a", "Start from the working group's example");
+  example.href = "https://github.com/pkic/cbom/blob/" + ref + "/docs/methodology/policies/policy-algorithm-transition.policy.json";
+  byId("policy-note").replaceChildren("To judge the algorithms by your own dates or list instead of the example policy. " +
+    "As JSON, at most " + size(s.limits.answersBytes) + ". ", example, ".");
   byId("cbom-hint").textContent = "CycloneDX 1.6, 1.7 or 2.0, as JSON, at most " + size(s.limits.cbomBytes) + ".";
   if (s.billing && s.billing.enabled) {
     const b = s.billing;
@@ -241,7 +245,7 @@ function table(caption, labels, rows) {
 }
 
 // The tools' own JSON as tables: the profile's rows that are not met, by level, and the policy's status for each algorithm.
-function findings(steps) {
+function findings(steps, ownPolicy) {
   const parsed = (tool) => {
     try { return JSON.parse(steps.find((s) => s.tool === tool && (s.stdout || "").trimStart().startsWith("{")).stdout); }
     catch (_e) { return null; }
@@ -259,7 +263,7 @@ function findings(steps) {
   const policy = parsed("evaluate_policy.py");
   if (policy && policy.findings.length) {
     out.push(el("h3", "The status of each algorithm"));
-    out.push(table("By the example policy, on " + policy.evaluationDate + ".", ["Interface", "Used for", "Algorithm", "Status", "Next change"],
+    out.push(table("By " + (ownPolicy ? "your own" : "the example") + " policy, on " + policy.evaluationDate + ".", ["Interface", "Used for", "Algorithm", "Status", "Next change"],
       policy.findings.map((f) => [f.interface, f.attribute, f.value, f.status,
         f.nextTransition ? f.nextTransition.status + " after " + f.nextTransition.after : "none given"])));
   }
@@ -278,6 +282,7 @@ function renderSteps(r) {
   kv(head, "Date (UTC)", r.date);
   kv(head, "SHA-256 of the CBOM", el("span", r.sha256, "mono"));
   if (r.answersSha256) kv(head, "SHA-256 of the answers file", el("span", r.answersSha256, "mono"));
+  if (r.policySha256) kv(head, "SHA-256 of your policy", el("span", r.policySha256, "mono"));
   kv(head, "Rules and tools", rulesLink(r.toolCommit));
   if (r.requestId) kv(head, "Request id", el("span", r.requestId, "mono"));
 
@@ -285,7 +290,7 @@ function renderSteps(r) {
   byId("report-table").tBodies[0].replaceChildren(...((r.history || {}).steps || []).map((s) =>
     cells(["Step", "Ended with", "Counted"], [stepName(s), endedText(s), countsText(s) || "nothing to count"])));
 
-  byId("report-findings").replaceChildren(...findings(r.steps));
+  byId("report-findings").replaceChildren(...findings(r.steps, !!r.policySha256));
 
   const last = r.steps.length - 1;
   byId("report-steps").replaceChildren(...r.steps.map((s, i) => {
@@ -360,6 +365,7 @@ async function loadHistory(all) {
   for (const e of all ? entries : entries.slice(0, NEWEST)) {
     const files = el("div");
     files.append(digest("CBOM", e.sha256), digest("Answers", e.answersSha256), digest("Rules", e.toolCommit));
+    if (e.policySha256) files.append(digest("Your policy", e.policySha256));
     if (earlier(e)) files.append(el("strong", "Earlier rules"));
     const tr = cells(["Date (UTC)", "Result", "Files and rules", "Steps"], [e.date, RESULT_TEXT[e.result] || e.result || "",
       files, list(e.steps.map((s) => stepName(s) + ": " + endedText(s) + (countsText(s) ? "; " + countsText(s) : "")))]);
@@ -595,7 +601,8 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const cbom = await readBase64(f.cbom.files[0]);
       const answers = f.answers.files.length ? await readBase64(f.answers.files[0]) : null;
-      const r = await api("POST", "/api/evaluate", { cbom, answers });
+      const policy = f.policy.files.length ? await readBase64(f.policy.files[0]) : null;
+      const r = await api("POST", "/api/evaluate", { cbom, answers, policy });
       if (r.status === 200 && r.data && r.data.replayed) {
         status.textContent = "";
         byId("report").hidden = true;
