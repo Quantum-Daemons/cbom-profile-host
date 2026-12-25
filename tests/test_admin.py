@@ -130,7 +130,8 @@ class AccountTests(AdminCase):
         bg = dict(JP, name="example-bg", country="BG")
         for body in (bg, dict(bg, screening=dict(CHECK, result="listed")), dict(bg, screening=dict(CHECK, date="today")),
                      dict(bg, screening=dict(CHECK, date="2099-01-01")), dict(bg, screening=dict(CHECK, listVersion="x" * 121)),
-                     dict(bg, screening=CHECK, company="Exam\u200bple"), dict(bg, screening=CHECK, location="x" * 301),
+                     dict(bg, screening=CHECK, company="Exam\u200bple"), dict(bg, screening=CHECK, company="Exam\u3164ple"),
+                     dict(bg, screening=CHECK, company="Exam\ufe0fple"), dict(bg, screening=CHECK, location="x" * 301),
                      dict(bg, screening=dict(CHECK, checker=" ")), dict(bg, country="CN", screening=CHECK),
                      dict(bg, screening=CHECK, days=15), dict(bg, screening=CHECK, purpose=""), dict(bg, screening=CHECK, name="A b")):
             with self.subTest(body=body):
