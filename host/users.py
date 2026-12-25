@@ -133,12 +133,17 @@ def problem(name, password):
     return None
 
 
-def set_password(path, name, password):
+def set_password(path, name, password, since=None):
+    """The new mark(). With since, the mark that the caller's checks were made under: None, and no change, when it is
+    another by now."""
     with locked(path):
         users = load(path)
+        if since is not None and _mark(users.get(name, {})) != since:
+            return None
         two_step = {k: v for k, v in users.get(name, {}).items() if k == "totp"}
         users[name] = {**hash_password(password), **two_step}
         save(path, users)
+        return _mark(users[name])
 
 
 def totp(secret, counter):
@@ -200,7 +205,10 @@ def turn_off(path, name):
 def mark(path, name):
     """What changes with the password and with two-step login; None without a password. A session keeps the mark from
     before its login was checked, so it ends when either changed since."""
-    record = load(path).get(name, {})
+    return _mark(load(path).get(name, {}))
+
+
+def _mark(record):
     if "scrypt" not in record:
         return None
     return hashlib.sha256((record["scrypt"]["salt"] + record.get("totp", {}).get("secret", "")).encode()).hexdigest()

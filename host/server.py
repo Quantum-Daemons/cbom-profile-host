@@ -729,14 +729,17 @@ class App:
 
     def change_password(self, auth, environ):
         body = read_json(environ, 4096)
+        mark = self.mark(auth.name)
         self._check_password(auth.name, body.get("current"))
         why = users.problem(auth.name, body.get("new"))
         if why:
             raise HTTPError(422, why, "input_rejected")
         self._second_step(auth.name, body)
-        users.set_password(self.cfg.users_file, auth.name, body["new"])
+        mark = users.set_password(self.cfg.users_file, auth.name, body["new"], since=mark)
+        if mark is None:
+            raise HTTPError(409, "the account was changed at the same time; log in and try again")
         self.sessions.drop_account(auth.name)
-        return self._logged_in(auth.name)
+        return self._logged_in(auth.name, mark)
 
     def accept_invite(self, environ):
         body = read_json(environ, 4096)
@@ -1210,7 +1213,6 @@ def build(cfg=None):
 
 
 def purge(app):
-    app.sessions.expire(app.mark)
     removed = app.history.purge()
     if removed:
         log.info("history: %d entries past %d days removed", removed, app.cfg.retention_days)
@@ -1219,18 +1221,14 @@ def purge(app):
         log.info("ledger: %s removed (past %d days)", month, app.cfg.ledger_retention_days)
 
 
-def _purge_daily(app):
+def _every(seconds, step):
+    """A loop for the background; an error is logged, and the next round runs."""
     def run(stop):
-        while not stop.wait(24 * 3600):
-            purge(app)
-    return run
-
-
-def _expire_sessions(app):
-    """An ended session leaves the file within a minute, also when nobody uses the service."""
-    def run(stop):
-        while not stop.wait(60):
-            app.sessions.expire(app.mark)
+        while not stop.wait(seconds):
+            try:
+                step()
+            except Exception as exc:
+                log.warning("a background step failed (%s)", type(exc).__name__)
     return run
 
 
@@ -1240,7 +1238,10 @@ def http_server(app):
 
 
 def serve(app, ready=None):
-    httpd.serve(app, http_server(app), ready=ready, background=[_purge_daily(app), _expire_sessions(app)])
+    httpd.serve(app, http_server(app), ready=ready, background=[
+        _every(24 * 3600, lambda: purge(app)),
+        # An ended session leaves the file within a minute, also when nobody uses the service.
+        _every(60, lambda: app.sessions.expire(app.mark))])
 
 
 def main():

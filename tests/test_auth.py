@@ -15,7 +15,7 @@ from unittest import mock
 import helpers
 from helpers import NAME, PASSWORD, ServerCase
 
-from host import accounts, sessions, users
+from host import accounts, server, sessions, users
 
 API_ROUTES = [("GET", "/api/status"), ("POST", "/api/evaluate"), ("GET", "/api/history"),
               ("DELETE", "/api/history"), ("GET", "/api/unknown"), ("PUT", "/api/history")]
@@ -299,6 +299,18 @@ class TwoStepTests(ServerCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.request("GET", "/api/status", cookie=headers["Set-Cookie"].split(";", 1)[0])[0], 401)
 
+    def test_a_new_password_checked_before_a_change_is_refused_after_it(self):
+        cookie, secret = self.login(), base64.b32encode(b"12345678901234567890").decode()
+        change = {"current": PASSWORD, "new": "another long password"}
+        set_password = users.set_password
+        def between(*args, **kwargs):
+            self.assertTrue(users.turn_on(self.cfg.users_file, NAME, secret, self.code(secret)))
+            return set_password(*args, **kwargs)
+        with mock.patch.object(users, "set_password", between):
+            status, headers, _ = self.request("POST", "/api/account/password", change, cookie=cookie)
+        self.assertEqual((status, headers["Set-Cookie"]), (409, None))
+        self.assertTrue(users.check(self.cfg.users_file, NAME, PASSWORD))
+
     def test_digits_as_a_japanese_keyboard_types_them(self):
         secret, _ = self.turn_on()
         wide = self.code(secret).translate({48 + d: 0xFF10 + d for d in range(10)})
@@ -415,6 +427,16 @@ class RestartTests(ServerCase):
                 json.dump({"format": sessions.FORMAT, "sessions": items}, fh)
             self.restart()
             self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+
+    def test_a_background_step_that_fails_runs_again(self):
+        steps = []
+        def step():
+            steps.append(1)
+            if len(steps) == 1:
+                raise OSError(5, "input/output error")
+        stop = types.SimpleNamespace(wait=lambda _seconds: len(steps) == 2)
+        server._every(60, step)(stop)
+        self.assertEqual(len(steps), 2)
 
     def test_what_the_file_holds(self):
         self.login()
