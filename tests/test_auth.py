@@ -1,3 +1,4 @@
+import concurrent.futures
 import contextlib
 import io
 import os
@@ -70,6 +71,81 @@ class LoginTests(ServerCase):
                                           {"name": NAME, "password": "wrong"})[0], 401)
         status, _, _ = self.request("POST", "/auth/login", {"name": NAME, "password": PASSWORD})
         self.assertEqual(status, 429)
+
+    def test_an_invite_sets_the_password_once_and_logs_in(self):
+        path = self.app.cfg.users_file
+        old = self.login()
+        token = users.invite(path, NAME)
+        self.assertNotIn(token, helpers.read_text(path))
+        self.login()  # the password in use works until the invite is used
+        new = {"name": NAME, "token": token, "password": "a new long password"}
+        for bad, want in (({"password": "short"}, 422), ({"token": token[:-1] + "!"}, 401), ({"name": "nobody"}, 401),
+                          ({"name": "../users"}, 401), ({"token": None}, 401)):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.request("POST", "/auth/invite", {**new, **bad})[0], want)
+        self.assertEqual(self.request("POST", "/auth/invite", new, headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        status, headers, _ = self.request("POST", "/auth/invite", new)
+        self.assertEqual(status, 200)
+        cookie = headers["Set-Cookie"].split(";", 1)[0]
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[2]["name"], NAME)
+        self.assertEqual(self.request("GET", "/api/status", cookie=old)[0], 401)  # earlier sessions end
+        self.assertEqual(self.request("POST", "/auth/invite", new)[0], 401)       # it works once
+        self.login(password="a new long password")
+        self.assertEqual(self.request("POST", "/auth/login", {"name": NAME, "password": PASSWORD})[0], 401)
+
+    def test_an_invited_name_has_no_password_until_the_invite_is_used_and_an_invite_ends(self):
+        path = self.app.cfg.users_file
+        users.invite(path, "new.name")
+        for password in ("", "anything at all"):
+            self.assertEqual(self.request("POST", "/auth/login", {"name": "new.name", "password": password})[0], 401)
+        token = users.invite(path, "new.name", now=1000)
+        self.assertFalse(users.accept(path, "new.name", token, "a new long password", now=1000 + users.INVITE_SECONDS))
+        self.assertTrue(users.accept(path, "new.name", token, "a new long password", now=999 + users.INVITE_SECONDS))
+
+    def test_two_uses_of_one_invite_at_once_set_one_password(self):
+        path = self.app.cfg.users_file
+        token = users.invite(path, "new.name")
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            done = list(pool.map(lambda i: users.accept(path, "new.name", token, "password number %d" % i), range(4)))
+        self.assertEqual(done.count(True), 1)
+        self.assertTrue(users.check(path, "new.name", "password number %d" % done.index(True)))
+
+    def test_a_password_is_changed_with_the_current_one_and_other_sessions_end(self):
+        other, cookie = self.login(), self.login()
+        change = {"current": PASSWORD, "new": "four unrelated words here"}
+        self.assertEqual(self.request("POST", "/api/account/password", change)[0], 401)  # no session
+        self.assertEqual(self.request("POST", "/api/account/password", change, cookie=cookie,
+                                      headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        for bad, want in (({"current": "wrong"}, 401), ({"current": None}, 401), ({"new": "too short"}, 422),
+                          ({"new": "passwordpassword"}, 422), ({"new": None}, 422)):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.request("POST", "/api/account/password", {**change, **bad}, cookie=cookie)[0], want)
+        status, headers, _ = self.request("POST", "/api/account/password", change, cookie=cookie)
+        self.assertEqual(status, 200)
+        new = headers["Set-Cookie"].split(";", 1)[0]
+        self.assertEqual([self.request("GET", "/api/status", cookie=c)[0] for c in (new, cookie, other)], [200, 401, 401])
+        self.login(password="four unrelated words here")
+        self.assertEqual(self.request("POST", "/auth/login", {"name": NAME, "password": PASSWORD})[0], 401)
+
+    def test_guessing_the_current_password_locks_the_name(self):
+        cookie = self.login()
+        body = {"current": "wrong", "new": "four unrelated words here"}
+        codes = [self.request("POST", "/api/account/password", body, cookie=cookie)[0] for _ in range(6)]
+        self.assertEqual(codes, [401] * 5 + [429])
+
+    def test_an_api_token_cannot_change_the_password(self):
+        self.login()
+        token, _ = self.app.accounts.add_token(NAME, "ci")
+        self.assertEqual(self.request("POST", "/api/account/password",
+                                      {"current": PASSWORD, "new": "four unrelated words here"}, token=token)[0], 403)
+
+    def test_what_a_password_may_be(self):
+        for password in ("fourteen chars", "123456789012345", "QWERTYUIOPASDFGH", "a-long-account-name", "x" * 1025, 15 * ["x"]):
+            with self.subTest(password=password):
+                self.assertIsNotNone(users.problem("a-long-account-name", password))
+        for password in ("fifteen chars ok", "x" * 1024, "\u5bc6\u7801" * 8):
+            with self.subTest(password=password):
+                self.assertIsNone(users.problem("alice", password))
 
     def test_a_cross_site_request_is_refused(self):
         status, _, _ = self.request("POST", "/auth/login", {"name": NAME, "password": PASSWORD},
@@ -154,22 +230,26 @@ class PasswordFileTests(unittest.TestCase):
             path = os.path.join(d, "users.json")
             env = {"CBOM_HOST_USERS_FILE": path}
             with mock.patch.dict(os.environ, env), \
-                    mock.patch("getpass.getpass", side_effect=["twelve chars ok", "twelve chars ok"]), \
+                    mock.patch("getpass.getpass", side_effect=["fifteen chars ok", "fifteen chars ok"]), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(users.main(["add", "alice"]), 0)
             self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
             text = helpers.read_text(path)
-            self.assertNotIn("twelve chars ok", text)
-            self.assertTrue(users.check(path, "alice", "twelve chars ok"))
-            self.assertFalse(users.check(path, "alice", "twelve chars no"))
+            self.assertNotIn("fifteen chars ok", text)
+            self.assertTrue(users.check(path, "alice", "fifteen chars ok"))
+            self.assertFalse(users.check(path, "alice", "fifteen chars no"))
             with mock.patch.dict(os.environ, env), \
                     mock.patch("getpass.getpass", side_effect=["short", "short"]), \
                     contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(users.main(["add", "bob"]), 1)
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+                self.assertEqual(users.main(["invite", "carol"]), 0)
+            self.assertRegex(out.getvalue(), r"\n/#invite=carol\.[A-Za-z0-9_-]{43}\n$")
             with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(users.main(["add", "Bad Name"]), 2)
                 self.assertEqual(users.main(["remove", "alice"]), 0)
-            self.assertFalse(users.check(path, "alice", "twelve chars ok"))
+            self.assertFalse(users.check(path, "alice", "fifteen chars ok"))
 
 
 if __name__ == "__main__":

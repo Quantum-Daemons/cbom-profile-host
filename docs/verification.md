@@ -52,6 +52,9 @@ the run must not count. The unit suite also runs the rest of the gates:
 | G-restart | `tests/test_shutdown.py` (`SigtermTests` real process) and `tests/test_stage.py` token-survives-restart |
 | G-backup | `tests/test_stage.py` (`BackupTests`): restore into a new directory matches users, history and ledger |
 | G-fail | `tests/test_g_fail.py` above |
+| G-login | `tests/test_auth.py`: every API route needs a session or a token; one answer for an unknown name, an invited name and a wrong password; five failures lock a name for 15 minutes, at the login and at the password change; cross-site requests refused; session cookie `HttpOnly`, `SameSite=Strict`; an invite works once, ends after 72 hours and is kept as its SHA-256; a new password needs 15 characters and is not a common one (NIST SP 800-63B-4, 3.1.1.2); a changed password ends the other sessions; an API token cannot change it |
+| G-markup | `tests/browser/run.sh`: markup in a CBOM and its answers is shown as text and does not run, with no Content-Security-Policy report |
+| G-login in the browser | `tests/browser/run.sh`: the invite, its second use refused, the password change, at 320 to 1280 px |
 
 Commands:
 
@@ -65,3 +68,8 @@ python3 -m host.backup backup <data_dir> <archive.tar.gz>
 Billing stays off (`CBOM_HOST_BILLING=0`). The FastSpring receiver is tested
 with a synthetic secret; no real secret or URL is kept in the repository or
 the image.
+
+Not there, on purpose, while the beta is free: a password reset by e-mail (the
+service opens no outbound connection; a new invite link does the same) and a
+second factor (an account holds hashes, dates and counts, not uploads). Look at
+the second factor again before billing is switched on.

@@ -2,7 +2,7 @@
 // protocol, with Node.js's own WebSocket and fetch (Node.js 22 or later):
 //
 //   node check.mjs <devtools-port> <base-url> <password-file> <fixtures-dir> <shots-dir> \
-//     <scanner-fixtures-dir>
+//     <scanner-fixtures-dir> <invite-link>
 //
 // It logs in as "tester", runs each fixture (and, with answers, two of
 // scanner_to_profile.py's own: one it converts, one it refuses), deletes the
@@ -14,7 +14,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [devPort, base, passwordFile, fixtures, shots, scannerFixtures] = process.argv.slice(2);
+const [devPort, base, passwordFile, fixtures, shots, scannerFixtures, inviteLink] = process.argv.slice(2);
 const password = readFileSync(passwordFile, "utf8").trim();
 const results = [];
 function check(name, ok, detail) {
@@ -240,6 +240,26 @@ const filled = await evaluate(started);
 check("the tools evaluate it with its blanks filled", filled.status === 200 && filled.result === "evaluated", JSON.stringify(filled));
 n += 2;
 
+// Markup in a CBOM, its answers and a file name is shown as text, never run.
+const evil = '<img src=x onerror="window.ran=1"><script>window.ran=1</script>';
+const evilCbom = JSON.parse(readFileSync(join(scannerFixtures, "source-scan-1.6.cdx.json"), "utf8"));
+evilCbom.metadata.component = { type: "application", name: evil, version: evil };
+for (const c of evilCbom.components) c.name = evil + c.name;
+const evilAnswers = { producer: { name: evil, timestamp: "2026-12-25T00:00:00Z" }, lifecycleStage: "implemented", coverage: "partial",
+  interfaces: [{ "bom-ref": evil, name: evil, interfaceType: "service", endpointRoles: { client: evil, server: evil } }] };
+writeFileSync(join(shots, "markup.cdx.json"), JSON.stringify(evilCbom));
+writeFileSync(join(shots, "markup.answers.json"), JSON.stringify(evilAnswers));
+await setFile("#cbom-file", join(shots, "markup.cdx.json"));
+await setFile("#answers-file", join(shots, "markup.answers.json"));
+await js(`document.getElementById("report-steps").replaceChildren()`);
+await js(`document.getElementById("run-form").requestSubmit()`);
+await waitFor(`document.getElementById("report-steps").textContent.includes("onerror")`, 20000);
+const markup = await js(`({ shown: document.getElementById("report-steps").textContent.includes("<img src=x onerror="),
+  run: window.ran === undefined, nodes: document.querySelectorAll("#main img[src=x], #main script").length })`);
+check("markup in a CBOM and its answers is shown as text and does not run", markup.shown && markup.run && markup.nodes === 0, JSON.stringify(markup));
+await waitFor(`document.querySelectorAll("#history tbody tr").length === ${n + 1}`, 10000);
+n += 1;
+
 // An answers file the converter refuses: its message, as it printed it, and a
 // history line.
 await viewport(1280);
@@ -285,6 +305,39 @@ check("Delete removes it", await waitFor(`document.getElementById("history-statu
 const serverSide = await js(`fetch("/api/history").then(r => r.json())`);
 check("the server's history is empty", serverSide.entries && serverSide.entries.length === 0, JSON.stringify(serverSide));
 await shot("06-deleted-375");
+
+// An invite link: the invited person sets a password, is logged in, and the link is spent.
+await js(`document.getElementById("logout").click()`);
+await waitFor(`!document.getElementById("login").hidden`);
+await js(`location.hash = ${JSON.stringify(inviteLink)}`);
+await waitFor(`!document.getElementById("invite").hidden`);
+for (const w of [320, 375, 1280]) { await viewport(w); await noHorizontalScroll(`the invite at ${w}px`); }
+await shot("07-invite-1280");
+const setPassword = (a, b) => js(`(() => { const f = document.getElementById("invite-form"); f.password.value = ${JSON.stringify(a)};
+  f.again.value = ${JSON.stringify(b)}; f.requestSubmit(); })()`);
+await setPassword("a password of a guest", "another");
+check("an invite names the account and refuses two passwords that differ",
+      await js(`document.getElementById("invite-name").textContent === "guest" && document.getElementById("invite-error").textContent === "The two passwords differ."`));
+await setPassword("a password of a guest", "a password of a guest");
+await waitFor(`!document.getElementById("app").hidden && document.getElementById("who").textContent === "guest"`);
+check("with one password set, the guest is logged in and the link has left the address",
+      await js(`document.getElementById("who").textContent === "guest" && location.hash === ""`));
+const change = (current, next) => js(`(() => { const f = document.getElementById("password-form"); f.current.value = ${JSON.stringify(current)};
+  f.password.value = f.again.value = ${JSON.stringify(next)}; f.requestSubmit(); })()`);
+await change("not the password", "another long password");
+check("a wrong current password changes nothing", await waitFor(`document.getElementById("password-error").textContent === "wrong name or password"`, 10000));
+await change("a password of a guest", "another long password");
+check("the current password changes it, and this session goes on",
+      await waitFor(`document.getElementById("password-status").textContent.startsWith("Changed.")`, 10000) &&
+      await js(`fetch("/api/status").then((r) => r.status)`) === 200);
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the password form at ${w}px`); }
+await shot("08-password-1280");
+await js(`document.getElementById("logout").click()`);
+await waitFor(`!document.getElementById("login").hidden`);
+await js(`location.hash = ${JSON.stringify(inviteLink)}`);
+await waitFor(`!document.getElementById("invite").hidden`);
+await setPassword("a password of a guest", "a password of a guest");
+check("the link does not work twice", await waitFor(`document.getElementById("invite-error").textContent.startsWith("this link has been used")`, 10000));
 
 // 5. CSP: nothing so far, and the check itself works.
 const before = await js(`window.__csp.slice()`);

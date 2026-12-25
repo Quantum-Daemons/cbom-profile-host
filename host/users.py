@@ -1,12 +1,14 @@
 """Invited users: a JSON file of scrypt password hashes, and its command line.
 
+    python -m host.users invite <name>   print a one-time link to set a password with
     python -m host.users add <name>      prompt for a password and add or replace
     python -m host.users remove <name>
     python -m host.users list
 
 The file is read at each login, so a user added here can log in without a
 restart. The hash is for logging in only; nothing a user uploads is hashed
-here.
+here. An invite is kept as the SHA-256 of its token and the time it ends; the
+token itself is only in the link.
 """
 
 import base64
@@ -19,12 +21,30 @@ import re
 import secrets
 import sys
 import tempfile
+import threading
+import time
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 SCRYPT_DEFAULT = {"n": 2 ** 15, "r": 8, "p": 1}
 DKLEN = 32
 MAXMEM = 128 * 1024 * 1024
-MIN_PASSWORD = 12
+# NIST SP 800-63B-4 section 3.1.1.2: at least 15 characters for a password used alone, no rule on which characters,
+# and the whole password compared with a list of common and expected ones.
+MIN_PASSWORD = 15
+MAX_PASSWORD = 1024
+# shortcut: a short list of common passwords this long, and this service's own names; load a published list of leaked
+# ones when accounts hold more than hashes, dates and counts.
+COMMON = frozenset((
+    "123456789012345", "1234567890123456", "12345678901234567890", "111111111111111", "1111111111111111",
+    "aaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", "abcdefghijklmno", "abcdefghijklmnopqrstuvwxyz", "qwertyuiopasdfgh",
+    "qwertyuiopasdfghjkl", "qwertyuiopasdfghjklzxcvbnm", "1q2w3e4r5t6y7u8i", "1q2w3e4r5t6y7u8i9o0p",
+    "passwordpassword", "password12345678", "correct horse battery staple", "correcthorsebatterystaple",
+    "cbom-profile-host", "cbom-profile.daemons.jp", "https://cbom-profile.daemons.jp"))
+INVITE_SECONDS = 72 * 3600
+# One request at a time turns an invite into a password, so a link works once.
+# shortcut: it does not cover this file's command line, run by hand while the service writes; add a file lock if both
+# become routine.
+_LOCK = threading.Lock()
 FORMAT = "cbom-profile-host.users"
 
 
@@ -83,14 +103,61 @@ def save(path, users):
         raise
 
 
+def problem(name, password):
+    """Why password cannot be name's, or None."""
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD:
+        return "a password has at least %d characters" % MIN_PASSWORD
+    if len(password) > MAX_PASSWORD:
+        return "a password has at most %d characters" % MAX_PASSWORD
+    if password.lower() in COMMON or password.lower() == name:
+        return "this password is too easy to guess; several unrelated words make a good one"
+    return None
+
+
+def set_password(path, name, password):
+    with _LOCK:
+        users = load(path)
+        users[name] = hash_password(password)
+        save(path, users)
+
+
 def check(path, name, password):
     """True when the name is invited and the password matches."""
     users = load(path)
     record = users.get(name) if isinstance(name, str) else None
-    if record is None:
+    if record is None or "scrypt" not in record:
         verify(_DUMMY, password)
         return False
     return verify(record, password)
+
+
+def _token_hash(token):
+    return hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+
+
+def invite(path, name, now=None):
+    """A new token for name, replacing any earlier one. A password the name already has works until the token is used."""
+    now = time.time() if now is None else now
+    token = secrets.token_urlsafe(32)
+    users = load(path)
+    users[name] = {**users.get(name, {}),
+                   "invite": {"sha256": _token_hash(token), "expires": int(now) + INVITE_SECONDS}}
+    save(path, users)
+    return token
+
+
+def accept(path, name, token, password, now=None):
+    """Set name's password if token is its invite and has not ended; the invite is gone after that."""
+    now = time.time() if now is None else now
+    with _LOCK:
+        users = load(path)
+        found = users.get(name, {}).get("invite")
+        if (found is None or not hmac.compare_digest(found["sha256"], _token_hash(token))
+                or now >= found["expires"]):
+            return False
+        users[name] = hash_password(password)
+        save(path, users)
+        return True
 
 
 def main(argv=None):
@@ -102,7 +169,7 @@ def main(argv=None):
         for name in sorted(load(path)):
             print(name)
         return 0
-    if len(argv) != 2 or argv[0] not in ("add", "remove"):
+    if len(argv) != 2 or argv[0] not in ("invite", "add", "remove"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
     command, name = argv
@@ -116,15 +183,19 @@ def main(argv=None):
             return 1
         save(path, users)
         return 0
+    if command == "invite":
+        print("Append this to the service's address, and send it to %s only. It works once, for %d hours:"
+              % (name, INVITE_SECONDS // 3600))
+        print("/#invite=%s.%s" % (name, invite(path, name)))
+        return 0
     first = getpass.getpass("Password for %s: " % name)
-    if len(first) < MIN_PASSWORD:
-        print("a password has at least %d characters" % MIN_PASSWORD, file=sys.stderr)
+    if problem(name, first):
+        print(problem(name, first), file=sys.stderr)
         return 1
     if getpass.getpass("Again: ") != first:
         print("the two passwords differ", file=sys.stderr)
         return 1
-    users[name] = hash_password(first)
-    save(path, users)
+    set_password(path, name, first)
     print("saved %s in %s" % (name, path))
     return 0
 

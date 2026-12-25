@@ -5,12 +5,16 @@
     GET    /readyz           200 when a run would run as promised, else 503
                              (host/readiness.py)
     POST   /auth/login       {"name", "password"} -> session cookie
+    POST   /auth/invite      {"name", "token", "password"}: set the password
+                             with a one-time invite -> session cookie
     POST   /auth/logout
     GET    /api/status       tool commit, tool files, sandbox, limits, billing
     POST   /api/evaluate     {"cbom": <base64>, "answers": <base64> | null};
                              optional header Idempotency-Key
     GET    /api/history      this user's history
     DELETE /api/history      delete this user's history (a session only)
+    POST   /api/account/password  {"current", "new"} (a session only); every
+                             other session of the account ends
 
 Every /api/ route needs a session, or an API token (Authorization: Bearer)
 for GET /api/status, POST /api/evaluate and GET /api/history.
@@ -313,6 +317,9 @@ class App:
         if path == "/auth/login":
             self._require(method, "POST", environ)
             return self.login(environ)
+        if path == "/auth/invite":
+            self._require(method, "POST", environ)
+            return self.accept_invite(environ)
         if path == "/auth/logout":
             self._require(method, "POST", environ)
             token = self._token(environ)
@@ -396,6 +403,9 @@ class App:
             if not self.history.delete_one(name, int(raw)):
                 raise HTTPError(404, "no such history row", "input_rejected")
             return _json(200, {"deleted": 1})
+        if path == "/api/account/password":
+            self._require(method, "POST", environ)
+            return self.change_password(auth, environ)
         if path in ("/api/account", "/api/account/consent"):
             if path == "/api/account/consent":
                 self._require(method, "POST", environ)
@@ -615,7 +625,13 @@ class App:
         body = self._body(environ, 4096)
         name, password = body.get("name"), body.get("password")
         if not (isinstance(name, str) and isinstance(password, str)
-                and users.NAME_RE.match(name) and 0 < len(password) <= 1024):
+                and users.NAME_RE.match(name)):
+            raise HTTPError(401, "wrong name or password")
+        self._check_password(name, password)
+        return self._logged_in(name)
+
+    def _check_password(self, name, password):
+        if not (isinstance(password, str) and 0 < len(password) <= users.MAX_PASSWORD):
             raise HTTPError(401, "wrong name or password")
         if not self.throttle.allowed(name):
             raise HTTPError(429, "too many failed logins; try again later")
@@ -631,6 +647,30 @@ class App:
         if not ok:
             self.throttle.failed(name)
             raise HTTPError(401, "wrong name or password")
+
+    def change_password(self, auth, environ):
+        body = self._body(environ, 4096)
+        self._check_password(auth.name, body.get("current"))
+        why = users.problem(auth.name, body.get("new"))
+        if why:
+            raise HTTPError(422, why, "input_rejected")
+        users.set_password(self.cfg.users_file, auth.name, body["new"])
+        self.sessions.drop_account(auth.name)
+        return self._logged_in(auth.name)
+
+    def accept_invite(self, environ):
+        body = self._body(environ, 4096)
+        name, token, password = body.get("name"), body.get("token"), body.get("password")
+        why = users.problem(name, password)
+        if why:
+            raise HTTPError(422, why, "input_rejected")
+        if not (isinstance(name, str) and isinstance(token, str) and users.NAME_RE.match(name)
+                and users.accept(self.cfg.users_file, name, token, password)):
+            raise HTTPError(401, "this link has been used or has ended; ask for a new one")
+        self.sessions.drop_account(name)
+        return self._logged_in(name)
+
+    def _logged_in(self, name):
         self.throttle.succeeded(name)
         self.accounts.ensure(name)
         token = self.sessions.create(name)

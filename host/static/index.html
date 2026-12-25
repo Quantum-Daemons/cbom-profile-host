@@ -36,6 +36,26 @@
   <p id="login-error" class="error" role="alert"></p>
 </section>
 
+<section id="invite" aria-labelledby="invite-h" hidden>
+  <h2 id="invite-h">Set your password</h2>
+  <form id="invite-form" class="stack">
+    <p>Your account name is <strong id="invite-name"></strong>. This link works once.</p>
+    <input type="text" name="username" autocomplete="username" hidden>
+    <div class="field">
+      <label for="invite-password">New password</label>
+      <p id="invite-hint" class="hint">At least 15 characters; several unrelated words work well. Only a scrypt hash of it is kept.</p>
+      <input id="invite-password" name="password" type="password" minlength="15" maxlength="1024"
+             autocomplete="new-password" aria-describedby="invite-hint" required>
+    </div>
+    <div class="field">
+      <label for="invite-again">The same password again</label>
+      <input id="invite-again" name="again" type="password" autocomplete="new-password" required>
+    </div>
+    <div><button type="submit" class="primary">Set password and log in</button></div>
+  </form>
+  <p id="invite-error" class="error" role="alert"></p>
+</section>
+
 <div id="app" hidden>
   <div class="bar">
     <p>Logged in as <strong id="who"></strong></p>
@@ -134,6 +154,31 @@
       </div>
     </div>
     <p id="history-status" role="status"></p>
+  </section>
+
+  <section aria-labelledby="password-h">
+    <h2 id="password-h">Password</h2>
+    <form id="password-form" class="stack">
+      <input type="text" name="username" autocomplete="username" hidden>
+      <div class="field">
+        <label for="password-current">Current password</label>
+        <input id="password-current" name="current" type="password" autocomplete="current-password" required>
+      </div>
+      <div class="field">
+        <label for="password-new">New password</label>
+        <p id="password-hint" class="hint">At least 15 characters. Your other sessions end when it changes. If you have
+          forgotten it, ask the operator for a new invite link.</p>
+        <input id="password-new" name="password" type="password" minlength="15" maxlength="1024"
+               autocomplete="new-password" aria-describedby="password-hint" required>
+      </div>
+      <div class="field">
+        <label for="password-again">The new password again</label>
+        <input id="password-again" name="again" type="password" autocomplete="new-password" required>
+      </div>
+      <div><button type="submit" class="secondary">Change password</button></div>
+    </form>
+    <p id="password-status" role="status"></p>
+    <p id="password-error" class="error" role="alert"></p>
   </section>
   <p><a href="/legal">Terms of service, privacy notice and legal notice</a></p>
 </div>

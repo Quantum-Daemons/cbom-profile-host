@@ -34,7 +34,7 @@ python3 -I tea/reader.py https://tea.example.com/v1.0.0/productRelease/<uuid> --
 
 ## Status
 
-Beta, by invitation, free of charge. Paid billing stays off (`CBOM_HOST_BILLING=0`); no payment provider is connected and the FastSpring receiver is tested with a synthetic secret only. The paid-readiness pieces are in the code: accounts with beta credits and consent, products, history paging/export/individual deletion and shorter retention, legal pages (`/legal`, `/order`), foreign-account screening (Japan's Foreign User List check recorded by the operator), API tokens for CI, backup/restore (`python -m host.backup`), the separate FastSpring receiver (`python -m host.webhook`), and `/readyz` alongside the liveness-only `/healthz`. See [`docs/billing.md`](docs/billing.md), [`docs/deploy.md`](docs/deploy.md) and [`docs/verification.md`](docs/verification.md).
+Beta, by invitation, free of charge. An invited person gets a link that works once and sets their own password. Paid billing stays off (`CBOM_HOST_BILLING=0`); no payment provider is connected and the FastSpring receiver is tested with a synthetic secret only. The paid-readiness pieces are in the code: accounts with beta credits and consent, products, history paging/export/individual deletion and shorter retention, legal pages (`/legal`, `/order`), foreign-account screening (Japan's Foreign User List check recorded by the operator), API tokens for CI, backup/restore (`python -m host.backup`), the separate FastSpring receiver (`python -m host.webhook`), and `/readyz` alongside the liveness-only `/healthz`. See [`docs/billing.md`](docs/billing.md), [`docs/deploy.md`](docs/deploy.md) and [`docs/verification.md`](docs/verification.md).
 
 ## Licence
 
