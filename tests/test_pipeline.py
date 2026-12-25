@@ -104,11 +104,13 @@ class PipelineTests(ServerCase):
             rows += i["rows"]
         want = {lvl: sum(1 for r in rows if r["ok"] is False and r["level"] == lvl)
                 for lvl in ("MUST", "SHOULD", "MAY")}
+        rules = [r["id"] for r in rows if r["ok"] is False]
+        self.assertTrue(rules)
         steps = data["history"]["steps"]
         self.assertEqual([s["tool"] for s in steps],
                          ["validate_cbom.py", "evaluate_policy.py"])
         self.assertEqual(steps[0], {"tool": "validate_cbom.py", "exit": data["steps"][1]["exit"],
-                                    "failedRows": want})
+                                    "failedRows": want, "failedRules": {r: rules.count(r) for r in rules}})
         self.assertEqual(steps[1]["summary"], json.loads(data["steps"][2]["stdout"])["summary"])
 
     def test_the_temp_dir_is_gone_after_a_run(self):
@@ -188,7 +190,7 @@ class PipelineTests(ServerCase):
             self.assertEqual(e["result"], "input_rejected")
             for s in e["steps"]:
                 self.assertLessEqual(set(s), {"tool", "exit", "timedOut", "failedRows",
-                                              "summary"})
+                                              "failedRules", "summary"})
         self.assertEqual(entries[1]["sha256"], hashlib.sha256(helpers.read_bytes(CBOM_20)).hexdigest())
 
     def test_the_user_can_delete_the_history(self):
@@ -222,10 +224,12 @@ class RetentionTests(unittest.TestCase):
             e = h.add("alice", {"sha256": "0" * 64, "date": "2026-12-13", "toolCommit": "unknown",
                                 "cbom": {"x": 1},
                                 "steps": [{"tool": "validate_cbom.py", "exit": 1, "stdout": "x",
-                                           "failedRows": {"MUST": 1, "bad key!": 2}}]})
+                                           "failedRows": {"MUST": 1, "bad key!": 2},
+                                           "failedRules": {"interface-disclosure#I5": 1, "a name": 2, "x#I5 y": 3}}]})
             self.assertEqual(e, {"sha256": "0" * 64, "date": "2026-12-13", "toolCommit": "unknown",
                                  "steps": [{"tool": "validate_cbom.py", "exit": 1,
-                                            "failedRows": {"MUST": 1}}]})
+                                            "failedRows": {"MUST": 1},
+                                            "failedRules": {"interface-disclosure#I5": 1}}]})
 
 
 if __name__ == "__main__":

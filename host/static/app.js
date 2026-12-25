@@ -259,14 +259,16 @@ function table(caption, labels, rows) {
   return t;
 }
 
+// What a tool printed as JSON, or null.
+function parsed(steps, tool) {
+  try { return JSON.parse(steps.find((s) => s.tool === tool && (s.stdout || "").trimStart().startsWith("{")).stdout); }
+  catch (_e) { return null; }
+}
+
 // The tools' own JSON as tables: the profile's rows that are not met, by level, and the policy's status for each algorithm.
 function findings(steps, ownPolicy) {
-  const parsed = (tool) => {
-    try { return JSON.parse(steps.find((s) => s.tool === tool && (s.stdout || "").trimStart().startsWith("{")).stdout); }
-    catch (_e) { return null; }
-  };
   const out = [];
-  const report = (parsed("validate_cbom.py") || {}).report;
+  const report = (parsed(steps, "validate_cbom.py") || {}).report;
   if (report) {
     const rows = [...report.product, ...report.references].map((r) => ["the whole CBOM", r])
       .concat(report.interfaces.flatMap((i) => i.rows.map((r) => [i.interfaceId, r]))).filter(([, r]) => r.ok === false);
@@ -275,7 +277,7 @@ function findings(steps, ownPolicy) {
       ["MUST", "SHOULD", "MAY"].flatMap((level) => rows.filter(([, r]) => r.level === level))
         .map(([where, r]) => [r.level, where, r.description || r.attribute, r.detail, r.id])) : el("p", "None: every item is met."));
   }
-  const policy = parsed("evaluate_policy.py");
+  const policy = parsed(steps, "evaluate_policy.py");
   if (policy && policy.findings.length) {
     out.push(el("h3", "The status of each algorithm"));
     out.push(table("By " + (ownPolicy ? "your own" : "the example") + " policy, on " + policy.evaluationDate + ".", ["Interface", "Used for", "Algorithm", "Status", "Next change"],
@@ -285,14 +287,22 @@ function findings(steps, ownPolicy) {
   return out;
 }
 
+// The validator's rules by id, in its own words: "MUST: keyExchange (interface-disclosure#I3)".
+function ruleNames(steps) {
+  const report = (parsed(steps, "validate_cbom.py") || {}).report;
+  const rows = report ? [...report.product, ...report.references, ...report.interfaces.flatMap((i) => i.rows)] : [];
+  return new Map(rows.map((r) => [r.id, r.level + ": " + (r.description || r.attribute) + " (" + r.id + ")"]));
+}
+
 // What differs between two history entries of a product: how each step ended, and each count.
-function changedRows(before, now) {
+function changedRows(before, now, rules) {
   const rows = [];
   for (const s of now.steps) {
     const b = before.steps.find((x) => x.tool === s.tool);
     if (!b) { rows.push([stepName(s), "not run", endedText(s)]); continue; }
     if (endedText(b) !== endedText(s)) rows.push([stepName(s), endedText(b), endedText(s)]);
-    for (const [field, label] of [["failedRows", (k) => k + " not met"], ["summary", (k) => k]]) {
+    for (const [field, label] of [["failedRows", (k) => k + " not met"], ["failedRules", (k) => rules.get(k) || k], ["summary", (k) => k]]) {
+      if (field === "failedRules" && !b[field]) continue;  // an entry from before the rules were counted
       const x = b[field] || {}, y = s[field] || {};
       for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
         if ((x[k] || 0) !== (y[k] || 0)) rows.push([label(k), x[k] || 0, y[k] || 0]);
@@ -306,12 +316,12 @@ function renderChanges(r) {
   const p = r.previous;
   byId("report-changes").hidden = !p;
   if (!p) return;
-  const rows = changedRows(p, r.history);
+  const rows = changedRows(p, r.history, ruleNames(r.steps));
   const same = (a, b) => a === b ? "the same" : "different";
   byId("changes-about").replaceChildren("Last check on " + p.date + ". The CBOM is " + same(p.sha256, r.sha256) +
     ", the answers file " + same(p.answersSha256, r.answersSha256) + ", your policy " + same(p.policySha256, r.policySha256) +
     ", and the rules and tools " + same(p.toolCommit, r.toolCommit) + ". " +
-    (rows.length ? "What differs in the result:" : "The result has the same counts."));
+    (rows.length ? "What differs in the result (for a rule, the number of places where it is not met):" : "The result has the same counts."));
   byId("changes-table").hidden = rows.length === 0;
   byId("changes-table").tBodies[0].replaceChildren(...rows.map((row) => cells(["What", "Last time", "Now"], row)));
 }

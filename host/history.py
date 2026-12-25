@@ -21,6 +21,7 @@ COMMIT = re.compile(r"^([0-9a-f]{40}|unknown)$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TOOL = re.compile(r"^[a-z0-9_]+\.py$")
 COUNT_KEY = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+RULE_KEY = re.compile(r"^[a-z0-9-]{1,64}#[A-Z]{1,2}[0-9]{1,3}$")     # a rule's id in the profile, never text of a CBOM
 REQUEST_ID = re.compile(r"^r[0-9a-f]{24}$")
 PRODUCT_ID = re.compile(r"^[0-9a-f]{16}$")
 RESULTS = ("evaluated", "input_rejected", "tool_error", "limit", "infra_failure")
@@ -30,11 +31,11 @@ def today_utc():
     return datetime.datetime.now(datetime.timezone.utc).date()
 
 
-def _counts(value):
+def _counts(value, key=COUNT_KEY):
     if not isinstance(value, dict):
         return None
     return {k: v for k, v in value.items()
-            if isinstance(k, str) and COUNT_KEY.match(k) and isinstance(v, int)
+            if isinstance(k, str) and key.match(k) and isinstance(v, int)
             and not isinstance(v, bool)}
 
 
@@ -52,8 +53,8 @@ def clean_entry(entry):
             out["exit"] = step["exit"]
         if step.get("timedOut") is True:
             out["timedOut"] = True
-        for key in ("failedRows", "summary"):
-            counts = _counts(step.get(key))
+        for key in ("failedRows", "failedRules", "summary"):
+            counts = _counts(step.get(key), RULE_KEY if key == "failedRules" else COUNT_KEY)
             if counts is not None:
                 out[key] = counts
         steps.append(out)

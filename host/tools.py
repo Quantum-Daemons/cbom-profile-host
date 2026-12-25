@@ -747,7 +747,7 @@ def _python(toolset, tool, *args):
 
 
 def _failed_rows(stdout):
-    """Count the rows a validator --json report marks not ok, by level."""
+    """Count the rows a validator --json report marks not ok: by level, and by the profile's rule."""
     try:
         report = json.loads(stdout)["report"]
         rows = list(report.get("product", [])) + list(report.get("references", []))
@@ -755,11 +755,12 @@ def _failed_rows(stdout):
             rows += iface.get("rows", [])
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
-    counts = {"MUST": 0, "SHOULD": 0, "MAY": 0}
+    counts, rules = {"MUST": 0, "SHOULD": 0, "MAY": 0}, {}
     for r in rows:
         if isinstance(r, dict) and r.get("ok") is False and r.get("level") in counts:
             counts[r["level"]] += 1
-    return counts
+            rules[str(r.get("id"))] = rules.get(str(r.get("id")), 0) + 1
+    return counts, rules
 
 
 def _summary(stdout):
@@ -978,7 +979,7 @@ def refused_input(steps):
 def history_steps(steps):
     """What the history keeps of each step: the tool, its exit status (and
     whether the step timeout stopped it), and the counts read from its JSON
-    output (failed rows by level for the validator, the result's own summary
+    output (failed rows by level and by rule for the validator, the result's own summary
     for the policy evaluator)."""
     out = []
     for s in steps:
@@ -989,9 +990,9 @@ def history_steps(steps):
         if s.get("timedOut"):
             entry["timedOut"] = True
         if s["tool"] == VALIDATE:
-            counts = _failed_rows(s["stdout"])
-            if counts is not None:
-                entry["failedRows"] = counts
+            failed = _failed_rows(s["stdout"])
+            if failed is not None:
+                entry["failedRows"], entry["failedRules"] = failed
         if s["tool"] == EVALUATE:
             summary = _summary(s["stdout"])
             if summary is not None:
