@@ -433,6 +433,20 @@ const drawnRows = await js(`({ rows: document.querySelectorAll("#history-table t
 check("of 130 entries the 100 newest are drawn, with a button for the rest", drawnRows.rows === 100 && drawnRows.shown && drawnRows.more === "Show all 130 entries", JSON.stringify(drawnRows));
 await js(`loadHistory()`);
 await waitFor(`document.querySelectorAll("#history-table tbody tr").length === ${n}`, 5000);
+// The rules change: a CBOM last checked under the earlier ones is named once, until it is checked again.
+const due = `({ shown: !document.getElementById("rules-changed").hidden, text: document.getElementById("rules-changed").textContent, marks: document.querySelectorAll("#history-table strong").length })`;
+const same = await js(due);
+await js(`(async () => { const real = window.fetch, one = ${JSON.stringify(saved.entries[0])}, was = "0".repeat(40);
+  const entries = [{ ...one, toolCommit: was }, { ...one, toolCommit: was }, { ...one, sha256: "b".repeat(64), toolCommit: was }, { ...one, sha256: "b".repeat(64) }];
+  window.fetch = (u, o) => String(u).endsWith("/api/history/export") ? Promise.resolve(new Response(JSON.stringify({ entries }))) : real(u, o);
+  await loadHistory(); window.fetch = real; })()`);
+const moved = await js(due);
+await noHorizontalScroll("the history after a change of rules at 375px");
+await shot("06-rules-changed-375");
+check("a CBOM last checked under earlier rules is counted once, and one checked again is not",
+  !same.shown && same.marks === 0 && moved.shown && moved.marks === 3 && moved.text.startsWith("1 CBOM was last checked under earlier rules"), JSON.stringify([same, moved]));
+await js(`loadHistory()`);
+await waitFor(`document.getElementById("rules-changed").hidden && document.querySelectorAll("#history-table tbody tr").length === ${n}`, 5000);
 await js(`document.getElementById("delete-history").scrollIntoView(); document.getElementById("delete-history").click()`);
 const confirm = await js(`({ shown: !document.getElementById("delete-confirm").hidden, q: document.getElementById("delete-question").textContent, focus: document.activeElement.id })`);
 check("delete asks first, with the count, and focuses Cancel", confirm.shown && confirm.q.includes(`all ${n} entries`) && confirm.focus === "delete-no", JSON.stringify(confirm));
