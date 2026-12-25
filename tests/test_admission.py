@@ -11,7 +11,7 @@ from unittest import mock
 import helpers
 from helpers import NAME, PASSWORD, ServerCase, b64
 
-from host import runs, tools, users
+from host import runs, server, tools, users
 
 OTHERS = ("other", "third")
 
@@ -108,7 +108,7 @@ class QueueTests(AdmissionCase):
 
     def test_the_upload_is_read_only_once_a_slot_is_held(self):
         order = []
-        real_wait, real_read = self.app.queue.wait, self.app._read
+        real_wait, real_read = self.app.queue.wait, server._read
 
         def wait(ticket):
             order.append(("waiting", ticket.account))
@@ -120,7 +120,7 @@ class QueueTests(AdmissionCase):
             return real_read(environ, length, result)
 
         with mock.patch.object(self.app.queue, "wait", side_effect=wait), \
-                mock.patch.object(self.app, "_read", side_effect=read):
+                mock.patch.object(server, "_read", side_effect=read):
             t1, _ = self.in_thread(NAME)
             self.assertTrue(self.blocking.started.acquire(timeout=10))
             t2, _ = self.in_thread("other")

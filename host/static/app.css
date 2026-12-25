@@ -157,6 +157,7 @@ thead th { background: var(--panel); }
 td.date { white-space: nowrap; }
 td button { margin-top: 0.4rem; }
 td ul { margin: 0; padding-left: 1.1rem; }
+#again legend { display: none; }  /* the heading above says it */
 .confirm { border: 2px solid var(--danger); border-radius: 0.375rem; padding: 0.75rem;
            margin: 0.75rem 0; max-width: 36rem; }
 

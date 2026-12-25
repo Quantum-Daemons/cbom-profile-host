@@ -89,6 +89,45 @@ else
   echo "PASS a copy that cannot be made fails and removes nothing"
 fi
 
+# The operator's page, started as deploy/admin.sh starts it, with an ssh that runs the command here.
+mkdir "$work/bin"
+printf '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n' > "$work/bin/ssh"
+printf '#!/bin/sh\n' > "$work/bin/xdg-open"
+chmod 700 "$work/bin/ssh" "$work/bin/xdg-open"
+mkfifo "$work/operator-input" && exec 7<>"$work/operator-input"
+PATH="$work/bin:$PATH" sh "$repo/deploy/admin.sh" here 18798 "$id" < "$work/operator-input" > "$work/operator" 2> /dev/null 7>&- &
+if python3 -I - "$work/operator" << 'EOF'
+import json, re, sys, time, urllib.request
+for _ in range(150):
+    link = re.search(r"(http://127\.0\.0\.1:18798)/#key=(\S+)\n", open(sys.argv[1]).read())
+    if link:
+        break
+    time.sleep(0.2)
+def call(path, body=None, session=None):
+    headers = {"Authorization": "Bearer %s" % session, "Content-Type": "application/json"}
+    request = urllib.request.Request(link.group(1) + path, body and json.dumps(body).encode(), headers)
+    return json.load(urllib.request.urlopen(request, timeout=20))
+session = call("/login", {"key": link.group(2)})["session"]
+names = [a["name"] for a in call("/api/accounts", session=session)["accounts"]]
+made = call("/api/accounts", {"name": "from-page", "company": "Example", "location": "Tokyo", "country": "JP", "purpose": "a test", "days": 1}, session)
+sys.exit(not (names and "#invite=from-page." in made["link"]))
+EOF
+then
+  echo "PASS the operator's page starts from the image, reads the service's accounts and makes one"
+else
+  echo "FAIL the operator's page: $(cut -c1-80 "$work/operator")"
+  result=1
+fi
+exec 7>&-
+for _ in $(seq 50); do docker inspect "$id-admin" > /dev/null 2>&1 || break; sleep 0.2; done
+if docker inspect "$id-admin" > /dev/null 2>&1; then
+  echo "FAIL the operator's page still runs after its command ended"
+  docker rm -f "$id-admin" > /dev/null
+  result=1
+else
+  echo "PASS the operator's page is gone when its command ends"
+fi
+
 start=$(date +%s)
 docker stop -t 30 "$id" > /dev/null
 took=$(( $(date +%s) - start ))

@@ -14,6 +14,8 @@ token itself is only in the link.
 """
 
 import base64
+import contextlib
+import fcntl
 import getpass
 import hashlib
 import hmac
@@ -43,11 +45,22 @@ COMMON = frozenset((
     "passwordpassword", "password12345678", "correct horse battery staple", "correcthorsebatterystaple",
     "cbom-profile-host", "cbom-profile.daemons.jp", "https://cbom-profile.daemons.jp"))
 INVITE_DAYS, INVITE_DAYS_MAX = 3, 14
-# One request at a time turns an invite into a password, so a link works once.
-# shortcut: it does not cover this file's command line, run by hand while the service writes; add a file lock if both
-# become routine.
 _LOCK = threading.Lock()
 FORMAT = "cbom-profile-host.users"
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Hold the lock shared by every process that changes the file. It also makes an invite work once: one request at
+    a time turns it into a password."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with _LOCK:
+        fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
 
 
 def _b64(raw):
@@ -117,10 +130,25 @@ def problem(name, password):
 
 
 def set_password(path, name, password):
-    with _LOCK:
+    with locked(path):
         users = load(path)
         users[name] = hash_password(password)
         save(path, users)
+
+
+def mark(path, name):
+    """What changes whenever the password does; None without a password."""
+    return load(path).get(name, {}).get("scrypt", {}).get("salt")
+
+
+def remove(path, name):
+    """False when there was no such user."""
+    with locked(path):
+        users = load(path)
+        if users.pop(name, None) is None:
+            return False
+        save(path, users)
+        return True
 
 
 def check(path, name, password):
@@ -141,17 +169,18 @@ def invite(path, name, now=None, days=INVITE_DAYS):
     """A new token for name, replacing any earlier one. A password the name already has works until the token is used."""
     now = time.time() if now is None else now
     token = secrets.token_urlsafe(32)
-    users = load(path)
-    users[name] = {**users.get(name, {}),
-                   "invite": {"sha256": _token_hash(token), "expires": int(now) + days * 86400}}
-    save(path, users)
+    with locked(path):
+        users = load(path)
+        users[name] = {**users.get(name, {}),
+                       "invite": {"sha256": _token_hash(token), "expires": int(now) + days * 86400}}
+        save(path, users)
     return token
 
 
 def accept(path, name, token, password, now=None):
     """Set name's password if token is its invite and has not ended; the invite is gone after that."""
     now = time.time() if now is None else now
-    with _LOCK:
+    with locked(path):
         users = load(path)
         found = users.get(name, {}).get("invite")
         if (found is None or not hmac.compare_digest(found["sha256"], _token_hash(token))
@@ -181,12 +210,10 @@ def main(argv=None):
     if not NAME_RE.match(name):
         print("a name is 1 to 32 characters of a-z, 0-9, '.', '_' or '-'", file=sys.stderr)
         return 2
-    users = load(path)
     if command == "remove":
-        if users.pop(name, None) is None:
+        if not remove(path, name):
             print("no such user: %s" % name, file=sys.stderr)
             return 1
-        save(path, users)
         return 0
     if command == "invite":
         print("Append this to the service's address, and send it to %s only. It works once, for %d days:"

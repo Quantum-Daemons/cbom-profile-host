@@ -135,6 +135,11 @@ class Idempotency:
                 self._write(name, [{k: v for k, v in e.items() if k not in FINDINGS}
                                    for e in entries])
 
+    def delete(self, name):
+        """Forget every key of an account that is closed."""
+        with self.lock:
+            self._write(name, [])
+
     def purge(self):
         """Drop the keys past the window, in every account's file."""
         if not os.path.isdir(self.dir):

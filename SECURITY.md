@@ -18,7 +18,8 @@ Only `main`. There are no releases yet.
 ## Scope
 
 In scope: this repository's code and configuration: the service in `host/`
-(with the payment-notification receiver, `host/webhook.py`), the
+(with the payment-notification receiver, `host/webhook.py`, and the
+operator's page, `host/admin.py`), the
 `Dockerfile`, `deploy/` and the CI workflow. For example: a way to log in
 without a valid password, to read another user's history, to make the service
 keep any part of an uploaded file, to make it or the tools it runs open a

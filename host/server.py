@@ -121,6 +121,52 @@ def _json(status, obj, extra=None):
     return status, headers, body
 
 
+def _length(environ, limit, result=None):
+    """The declared length of a JSON body, refused before reading it when
+    it is over limit, missing or not JSON."""
+    ctype = environ.get("CONTENT_TYPE", "").split(";")[0].strip().lower()
+    if ctype != "application/json":
+        raise HTTPError(415, "send application/json", "input_rejected")
+    length = environ.get("CONTENT_LENGTH", "")
+    if not length.isdigit():
+        raise HTTPError(411, "a Content-Length is required", "limit")
+    if int(length) > limit:
+        raise HTTPError(413, "the request is larger than %d bytes" % limit, result or "limit")
+    return int(length)
+
+
+def _read(environ, length, result=None):
+    raw = environ["wsgi.input"].read(length)
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise HTTPError(400, "the request is not JSON", result) from None
+    if not isinstance(body, dict):
+        raise HTTPError(400, "the request is not a JSON object", result)
+    return body
+
+
+def read_json(environ, limit, result=None):
+    return _read(environ, _length(environ, limit, result), result)
+
+
+def close_account(name, cfg, accounts, history, products, idempotency_):
+    """Delete all of an account but its billing record and the evidence of its
+    export-control checks. Returns how many history rows went."""
+    accounts.close(name)
+    users.remove(cfg.users_file, name)
+    return forget_account(name, history, products, idempotency_)
+
+
+def forget_account(name, history, products, idempotency_):
+    """Also run at the end of an evaluation that was going on when its account
+    was closed, here or on the operator's page: it wrote after the deletion."""
+    deleted = history.delete(name)
+    products.delete_account(name)
+    idempotency_.delete(name)
+    return deleted
+
+
 def _sha256(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -233,6 +279,7 @@ class App:
         self.toolset = toolset
         self.sandbox = sandbox
         self.sessions = Sessions(cfg.session_idle_seconds, cfg.session_max_seconds, clock)
+        self.marks = {}     # name -> users.mark() at the last login
         self.throttle = Throttle(clock=clock)
         self.history = history_mod.History(cfg.data_dir, cfg.retention_days)
         self.queue = RunQueue(cfg.max_parallel_runs, cfg.max_runs_per_account,
@@ -416,7 +463,7 @@ class App:
         if path in ("/api/account", "/api/account/consent"):
             if path == "/api/account/consent":
                 self._require(method, "POST", environ)
-                body = self._body(environ, 4096)
+                body = read_json(environ, 4096)
                 if set(body) != {"version"}:
                     raise HTTPError(400, "send {\"version\": ...}", "input_rejected")
                 try:
@@ -430,7 +477,7 @@ class App:
                                    "billingEnabled": self.cfg.billing})
             if method in ("PATCH", "POST"):
                 self._require(method, method, environ)
-                body = self._body(environ, 4096)
+                body = read_json(environ, 4096)
                 allowed = {"company", "location", "country", "purpose", "retentionDays"}
                 if not body or set(body) - allowed:
                     raise HTTPError(400, "send only company, location, country, purpose or retentionDays",
@@ -462,7 +509,7 @@ class App:
             if method == "GET":
                 return _json(200, {"products": self.products.list(name)})
             self._require(method, "POST", environ)
-            body = self._body(environ, 4096)
+            body = read_json(environ, 4096)
             if set(body) != {"name"}:
                 raise HTTPError(400, "send {\"name\": ...}", "input_rejected")
             try:
@@ -488,7 +535,7 @@ class App:
             if method == "POST":  # a session only: TOKEN_ROUTES has no such route
                 self._require(method, "POST", environ)
                 try:
-                    token, token_id = self.accounts.add_token(name, self._body(environ, 1024).get("label"))
+                    token, token_id = self.accounts.add_token(name, read_json(environ, 1024).get("label"))
                 except ValueError as exc:
                     raise HTTPError(422, str(exc), "input_rejected") from None
                 return _json(200, {"token": token, "id": token_id})
@@ -547,17 +594,8 @@ class App:
 
     def _close_account(self, auth):
         name = auth.name
-        self.accounts.close(name)
-        deleted = self.history.delete(name)
-        self.products.delete_account(name)
+        deleted = close_account(name, self.cfg, self.accounts, self.history, self.products, self.idempotency)
         self.sessions.drop_account(name)
-        try:
-            records = users.load(self.cfg.users_file)
-            if name in records:
-                del records[name]
-                users.save(self.cfg.users_file, records)
-        except ValueError:
-            pass
         return _json(200, {"closed": True, "historyDeleted": deleted})
 
     # --------------------------------------------------------------- helpers
@@ -591,6 +629,9 @@ class App:
             found = self.accounts.token_account(value.strip())
             return Auth(found[0], "token", found[1]) if found else None
         name = self.sessions.get(self._token(environ))
+        if name and self.marks.get(name) != users.mark(self.cfg.users_file, name):
+            self.sessions.drop_account(name)    # the operator removed the account, or its password changed
+            return None
         return Auth(name, "session") if name else None
 
     def _cookie(self, value, max_age):
@@ -599,32 +640,6 @@ class App:
         if self.cfg.cookie_secure:
             parts.append("Secure")
         return "; ".join(parts)
-
-    def _length(self, environ, limit, result=None):
-        """The declared length of a JSON body, refused before reading it when
-        it is over limit, missing or not JSON."""
-        ctype = environ.get("CONTENT_TYPE", "").split(";")[0].strip().lower()
-        if ctype != "application/json":
-            raise HTTPError(415, "send application/json", "input_rejected")
-        length = environ.get("CONTENT_LENGTH", "")
-        if not length.isdigit():
-            raise HTTPError(411, "a Content-Length is required", "limit")
-        if int(length) > limit:
-            raise HTTPError(413, "the request is larger than %d bytes" % limit, result or "limit")
-        return int(length)
-
-    def _read(self, environ, length, result=None):
-        raw = environ["wsgi.input"].read(length)
-        try:
-            body = json.loads(raw)
-        except (ValueError, RecursionError):
-            raise HTTPError(400, "the request is not JSON", result) from None
-        if not isinstance(body, dict):
-            raise HTTPError(400, "the request is not a JSON object", result)
-        return body
-
-    def _body(self, environ, limit, result=None):
-        return self._read(environ, self._length(environ, limit, result), result)
 
     def files_problem(self):
         """None when the files every request reads can be read, or why not."""
@@ -636,7 +651,7 @@ class App:
 
     # ---------------------------------------------------------------- routes
     def login(self, environ):
-        body = self._body(environ, 4096)
+        body = read_json(environ, 4096)
         name, password = body.get("name"), body.get("password")
         if not (isinstance(name, str) and isinstance(password, str)
                 and users.NAME_RE.match(name)):
@@ -663,7 +678,7 @@ class App:
             raise HTTPError(401, "wrong name or password")
 
     def change_password(self, auth, environ):
-        body = self._body(environ, 4096)
+        body = read_json(environ, 4096)
         self._check_password(auth.name, body.get("current"))
         why = users.problem(auth.name, body.get("new"))
         if why:
@@ -673,7 +688,7 @@ class App:
         return self._logged_in(auth.name)
 
     def accept_invite(self, environ):
-        body = self._body(environ, 4096)
+        body = read_json(environ, 4096)
         name, token, password = body.get("name"), body.get("token"), body.get("password")
         why = users.problem(name, password)
         if why:
@@ -687,6 +702,7 @@ class App:
     def _logged_in(self, name):
         self.throttle.succeeded(name)
         self.accounts.ensure(name)
+        self.marks[name] = users.mark(self.cfg.users_file, name)
         token = self.sessions.create(name)
         return _json(200, {"name": name},
                      [("Set-Cookie", self._cookie(token, self.cfg.session_max_seconds))])
@@ -835,7 +851,7 @@ class App:
             key = idempotency.parse_key(environ.get("HTTP_IDEMPOTENCY_KEY"))
         except ValueError as exc:
             raise HTTPError(400, str(exc), "input_rejected") from None
-        length = self._length(environ, self.cfg.max_body_bytes, "limit")
+        length = _length(environ, self.cfg.max_body_bytes, "limit")
         if key is not None:
             try:
                 first = self.idempotency.begin(auth.name, key)
@@ -843,12 +859,14 @@ class App:
                 raise HTTPError(409, "a request with this Idempotency-Key is still running",
                                 "limit", retry) from None
             if first is not None:
-                return self._replay(first, self._read(environ, length, "input_rejected"))
+                return self._replay(first, _read(environ, length, "input_rejected"))
         try:
             return self._run(auth, key, environ, length)
         finally:
             if key is not None:
                 self.idempotency.finish(auth.name, key)  # lets the key go, if still held
+            if self.accounts.closed(auth.name):
+                forget_account(auth.name, self.history, self.products, self.idempotency)
 
     def wait_runs(self, timeout=None):
         return self.queue.wait_idle(timeout if timeout is not None else 0)
@@ -893,7 +911,7 @@ class App:
                 raise self._busy(refused) from None
             # Only now, holding a run slot, is the upload read.
             cbom_raw, spec, answers_raw, policy_raw, product_id = self._upload(
-                self._read(environ, length, "input_rejected"))
+                _read(environ, length, "input_rejected"))
             if product_id is not None and self.products.get(name, product_id) is None:
                 raise HTTPError(404, "no such product for this account", "input_rejected")
             sha = {"sha256": _sha256(cbom_raw)}

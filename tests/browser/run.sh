@@ -7,8 +7,8 @@
 # sandbox required as in production) with a throwaway user, data directory
 # and temporary root, starts headless Chrome, runs check.mjs, then stops both
 # and removes what it made. Needs Python 3.12, Node.js 22 or later, and Chrome
-# or Chromium (set CHROME to choose). PORT and DEVTOOLS_PORT set the two
-# ports (18765 and 19222).
+# or Chromium (set CHROME to choose). PORT, ADMIN_PORT and DEVTOOLS_PORT set
+# the ports (18765, the next one for the operator's page, and 19222).
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -17,12 +17,15 @@ mkdir -p "$shots"
 shots=$(cd "$shots" && pwd)
 chrome=${CHROME:-$(command -v google-chrome || command -v chromium || command -v chromium-browser)}
 port=${PORT:-18765}
+admin=${ADMIN_PORT:-$((port + 1))}
 devtools=${DEVTOOLS_PORT:-19222}
 work=$(mktemp -d)
 server=""
+operator=""
 browser=""
 stop() {
   [ -n "$browser" ] && kill "$browser" 2>/dev/null && wait "$browser" 2>/dev/null
+  [ -n "$operator" ] && exec 8>&-
   [ -n "$server" ] && kill "$server" 2>/dev/null && wait "$server" 2>/dev/null
   rm -rf "$work"
 }
@@ -41,6 +44,11 @@ CBOM_HOST_DATA_DIR="$work/data" python3 -B -m host.accounts token add tester bui
 CBOM_HOST_DATA_DIR="$work/data" CBOM_HOST_TMP_DIR="$work/tmp" CBOM_HOST_COOKIE_SECURE=0 \
   CBOM_HOST_BIND=127.0.0.1 CBOM_HOST_PORT="$port" python3 -B -m host > "$shots/server.log" 2>&1 &
 server=$!
+# The operator's page runs for as long as its input is open.
+mkfifo "$work/input" && exec 8<>"$work/input"
+CBOM_HOST_DATA_DIR="$work/data" CBOM_HOST_ADMIN_PORT="$admin" python3 -B -m host.admin \
+  < "$work/input" > "$work/admin-link" 2> "$shots/admin.log" 8>&- &
+operator=$!
 "$chrome" --headless=new --remote-debugging-address=127.0.0.1 --remote-debugging-port="$devtools" \
   --user-data-dir="$work/chrome" --no-first-run --no-default-browser-check --disable-extensions \
   --disable-background-networking --disable-sync --disable-component-update about:blank \
@@ -61,4 +69,4 @@ if [ -z "$ready" ]; then
   exit 1
 fi
 node "$here/check.mjs" "$devtools" "http://127.0.0.1:$port" "$work/password" \
-  "$repo/tests/fixtures" "$shots" "$repo/submodules/pkic-cbom/tests/fixtures/scanner" "$invite"
+  "$repo/tests/fixtures" "$shots" "$repo/submodules/pkic-cbom/tests/fixtures/scanner" "$invite" "$(cat "$work/admin-link")"
