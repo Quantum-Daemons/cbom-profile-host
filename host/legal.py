@@ -6,6 +6,7 @@ before paid service opens.
 """
 
 TERMS_VERSION = "2026-12-25c"
+SITE = "https://cbom-profile.daemons.jp"
 
 
 def legal_html():

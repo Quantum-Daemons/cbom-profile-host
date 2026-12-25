@@ -100,6 +100,9 @@ class Config:
     fastspring_products_file: str
     fastspring_mode: str
     fastspring_account_tag: str
+    # The operator's page (python -m host.admin)
+    admin_bind: str
+    admin_port: int
 
 
 def from_env(env=None):
@@ -157,4 +160,6 @@ def from_env(env=None):
                                   or os.path.join(data_dir, "fastspring-products.json")),
         fastspring_mode=_choice(env, "CBOM_HOST_FASTSPRING_MODE", "live", ("live", "test")),
         fastspring_account_tag=env.get("CBOM_HOST_FASTSPRING_ACCOUNT_TAG") or "cbomAccount",
+        admin_bind=env.get("CBOM_HOST_ADMIN_BIND") or "127.0.0.1",
+        admin_port=_int(env, "CBOM_HOST_ADMIN_PORT", 8099, minimum=1024),
     )

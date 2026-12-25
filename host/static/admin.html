@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accounts: CBOM Profile Check</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
+<script src="/static/admin.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Accounts of CBOM Profile Check</h1>
+  <div class="tools">
+    <label for="theme">Theme</label>
+    <select id="theme" autocomplete="off">
+      <option value="system">System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+    <button id="end" type="button" class="secondary">Close this page</button>
+  </div>
+</header>
+<main id="main">
+<p id="note" role="status">Opening the accounts.</p>
+<p id="error" class="error" role="alert"></p>
+
+<div id="made" class="box" hidden>
+  <h2 id="made-h" tabindex="-1">Copy this now</h2>
+  <p id="made-about" class="hint"></p>
+  <div class="field">
+    <label for="made-text">Text to send</label>
+    <textarea id="made-text" rows="9" readonly spellcheck="false" aria-describedby="made-about"></textarea>
+  </div>
+  <div class="actions"><button id="made-copy" type="button" class="primary">Copy</button>
+    <button id="made-done" type="button" class="secondary">Done, hide it</button></div>
+  <p id="made-status" role="status"></p>
+</div>
+
+<div id="app" hidden>
+  <section aria-labelledby="list-h">
+    <h2 id="list-h">Accounts</h2>
+    <p id="none" class="none" hidden>No account yet.</p>
+    <table id="list">
+      <thead><tr><th scope="col">Account</th><th scope="col">Organization</th><th scope="col">Log-in</th>
+        <th scope="col">Checks</th><th scope="col">Action</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section id="one" aria-labelledby="one-h" hidden>
+    <h2 id="one-h" tabindex="-1"></h2>
+    <dl id="one-facts" class="kv"></dl>
+    <h3 id="link-h">New link to set a password</h3>
+    <p class="hint">For someone who has not logged in yet, or has forgotten the password. An earlier link stops working; a
+      password that is set works until the new link is used.</p>
+    <form id="link-form" class="stack" aria-labelledby="link-h">
+      <div class="field"><label for="link-days">Days the link lasts</label>
+        <input id="link-days" type="number" min="1" max="14" value="3" required></div>
+      <div><button type="submit" class="secondary">Make a link</button></div>
+    </form>
+    <div id="again">
+      <h3 id="again-h">Check of the Foreign User List</h3>
+      <p class="hint">Needed again when the holder changes the details.</p>
+      <form id="again-form" class="stack" aria-labelledby="again-h">
+        <div class="slot"></div>
+        <div><button type="submit" class="secondary">Record the check</button></div>
+      </form>
+    </div>
+    <h3 id="token-h">API token</h3>
+    <p class="hint">The holder can make one in the Account tab; then nobody else sees it.</p>
+    <form id="token-form" class="stack" aria-labelledby="token-h">
+      <div class="field"><label for="token-label">Label</label>
+        <input id="token-label" type="text" maxlength="64" autocomplete="off" required></div>
+      <div><button type="submit" class="secondary">Make a token</button></div>
+    </form>
+    <table id="tokens" hidden>
+      <thead><tr><th scope="col">Label</th><th scope="col">Made</th><th scope="col">Action</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <h3 id="close-h">Close the account</h3>
+    <form id="close-form" class="confirm stack" aria-labelledby="close-h">
+      <p id="close-hint">Deletes the log-in, the details, the history and the tokens. The billing record and the evidence of
+        the export-control checks stay. It cannot be undone.</p>
+      <div class="field"><label for="close-name">Type the account's name</label>
+        <input id="close-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"
+               aria-describedby="close-hint" required></div>
+      <div><button type="submit" class="danger">Close the account</button></div>
+    </form>
+  </section>
+
+  <section aria-labelledby="new-h">
+    <h2 id="new-h">New account</h2>
+    <form id="new-form" class="stack" aria-labelledby="new-h">
+      <div class="field"><label for="new-company">Organization</label>
+        <p id="new-company-hint" class="hint">As the person gave it, or as it publishes it. A person who works alone: the
+          person's name.</p>
+        <input id="new-company" type="text" maxlength="200" autocomplete="off" aria-describedby="new-company-hint" required></div>
+      <div class="field"><label for="new-location">City or address</label>
+        <input id="new-location" type="text" maxlength="300" autocomplete="off" required></div>
+      <div class="field"><label for="new-country">Country</label>
+        <p id="new-country-hint" class="hint">Japan, and the countries of Appended Table 3 of the Export Trade Control
+          Order: the beta takes no other.</p>
+        <select id="new-country" autocomplete="off" aria-describedby="new-country-hint" required></select></div>
+      <div class="field"><label for="new-purpose">What they use the checks for</label>
+        <textarea id="new-purpose" rows="3" maxlength="500" required></textarea></div>
+      <fieldset id="check" class="stack box" hidden>
+        <legend>Check of the Foreign User List</legend>
+        <p class="hint">Compare the organization with the newest list at
+          <a href="https://www.meti.go.jp/policy/anpo/law00.html" target="_blank" rel="noopener">METI's page</a> yourself.
+          This page does not look it up.</p>
+        <div class="field"><label for="check-list">Version of the list</label>
+          <input id="check-list" type="text" maxlength="120" autocomplete="off"></div>
+        <div class="field"><label for="check-checker">Checked by</label>
+          <input id="check-checker" type="text" maxlength="120" autocomplete="off"></div>
+        <div class="field"><label for="check-result">Result, and decision</label>
+          <select id="check-result" autocomplete="off">
+            <option value="">Choose one</option>
+            <option value="clear allow">Not on the list: allow</option>
+            <option value="clear deny">Not on the list, but not allowed</option>
+            <option value="listed deny">On the list: not allowed</option>
+          </select></div>
+      </fieldset>
+      <div class="field"><label for="new-name">Account name</label>
+        <p id="new-name-hint" class="hint">Used to log in. Suggested from the organization, with a random end so that it
+          cannot be guessed.</p>
+        <input id="new-name" type="text" maxlength="32" pattern="[a-z0-9][a-z0-9._\-]*" autocomplete="off"
+               autocapitalize="none" spellcheck="false" aria-describedby="new-name-hint" required></div>
+      <div class="field"><label for="new-days">Days the link lasts</label>
+        <input id="new-days" type="number" min="1" max="14" value="14" required></div>
+      <div><button type="submit" class="primary">Make the account and its link</button></div>
+    </form>
+  </section>
+</div>
+</main>
+</body>
+</html>

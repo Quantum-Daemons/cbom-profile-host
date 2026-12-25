@@ -160,7 +160,37 @@ the start-up check, runs are refused.
 ## Users
 
 Users are invited: there is no sign-up. Their names and scrypt password
-hashes are kept in `users.json` in the data volume. To invite one:
+hashes are kept in `users.json` in the data volume.
+
+### The operator's page
+
+```sh
+sh deploy/admin.sh <ssh-destination>
+```
+
+opens a page on your own computer that lists the accounts, makes a new one
+with its details, its export-control check and its invite link (with the text
+to send), makes a new link for a forgotten password, records a new check,
+makes and revokes API tokens, and closes an account.
+
+It is not part of the public service, which answers 404 for all of it. The
+command starts a second container from the running service's image, on the
+same data volume, published on the server's loopback address, and reaches it
+through SSH; the container is gone when the command ends, when the page's
+button is pressed, after 15 minutes without a request and after two hours. So
+what protects it is the server's SSH log-in, which already allows the
+commands below, and there is no second password. On your own computer, where
+other programs and other pages can reach a loopback port, the page needs a key
+that the command prints: it works once, and the session that it gives is kept
+in the page's tab and sent as a Bearer token, never as a cookie.
+
+It does not look anything up: the operator compares the organization with the
+Foreign User List by hand and enters the result. It refuses a new account in a
+country that the beta does not take (`COUNTRIES` in `host/admin.py`).
+
+### On the command line
+
+To invite one:
 
 ```sh
 docker exec cbom-profile-host python -I -m host.users invite alice
@@ -419,6 +449,7 @@ its range stops the service at start-up with the variable's name.
 | `CBOM_HOST_IDEMPOTENCY_HOURS` | `24` | 1 to 168: how long an `Idempotency-Key` is remembered |
 | `CBOM_HOST_HEALTH_URL` | `http://127.0.0.1:8080/readyz` | what the image's health check asks; the receiver's container sets its own |
 | `CBOM_HOST_WEBHOOK_BIND`, `CBOM_HOST_WEBHOOK_PORT` | `127.0.0.1`, `8081` | the payment-notification receiver |
+| `CBOM_HOST_ADMIN_BIND`, `CBOM_HOST_ADMIN_PORT` | `127.0.0.1`, `8099` | the operator's page (`deploy/admin.sh` sets them) |
 | `CBOM_HOST_FASTSPRING_SECRET_FILE` | none (required by the receiver) | the webhook's HMAC secret, in a file of mode 600 or stricter |
 | `CBOM_HOST_FASTSPRING_PRODUCTS_FILE` | `$CBOM_HOST_DATA_DIR/fastspring-products.json` | what each product gives ([`billing.md`](billing.md)) |
 | `CBOM_HOST_FASTSPRING_MODE` | `live` | the receiver applies only `live` or only `test` events |

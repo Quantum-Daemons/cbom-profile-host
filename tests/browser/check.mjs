@@ -2,7 +2,7 @@
 // protocol, with Node.js's own WebSocket and fetch (Node.js 22 or later):
 //
 //   node check.mjs <devtools-port> <base-url> <password-file> <fixtures-dir> <shots-dir> \
-//     <scanner-fixtures-dir> <invite-link>
+//     <scanner-fixtures-dir> <invite-link> <operator-page-link>
 //
 // It logs in as "tester", runs each fixture (and, with answers, two of
 // scanner_to_profile.py's own: one it converts, one it refuses), deletes the
@@ -17,7 +17,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [devPort, base, passwordFile, fixtures, shots, scannerFixtures, inviteLink] = process.argv.slice(2);
+const [devPort, base, passwordFile, fixtures, shots, scannerFixtures, inviteLink, adminLink] = process.argv.slice(2);
 const password = readFileSync(passwordFile, "utf8").trim();
 const results = [];
 function check(name, ok, detail) {
@@ -568,6 +568,55 @@ for (const [path, mode] of [["/legal", "dark"], ["/order", "light"], ["/legal", 
   check(`${path} follows the chosen theme: ${mode}`, await js(`document.documentElement.dataset.theme`) === mode);
   for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`${path}, ${mode}, at ${w}px`); }
 }
+
+// The operator's page: an account from the form to its first log-in, and every action on it.
+await js(`localStorage.clear()`);
+await keepReports();
+await send("Page.navigate", { url: adminLink });
+check("the operator's page opens with its link, and drops the key from the address", await waitFor(`location.port === "${new URL(adminLink).port}" && !document.getElementById("app").hidden && !location.hash`, 10000));
+const enter = (id, value) => js(`(() => { const e = document.getElementById("${id}"); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+const sendForm = (id) => js(`document.getElementById("${id}").requestSubmit()`);
+const operatorError = `document.getElementById("error").textContent`;
+await enter("new-company", "Example EOOD"); await enter("new-location", "Sofia"); await enter("new-purpose", "Checking the CBOMs of our own product before each release");
+await enter("new-country", "BG");
+check("a country outside Japan asks for the check of the list", await js(`!document.getElementById("check").hidden && document.getElementById("new-form").contains(document.getElementById("check"))`));
+await sendForm("new-form");
+check("without the check no account is made", await waitFor(`${operatorError}.includes("Foreign User List")`, 5000));
+await enter("check-list", "2025-09-29"); await enter("check-checker", "Operator"); await enter("check-result", "clear allow");
+for (const mode of ["light", "dark"]) {
+  await theme(mode);
+  for (const w of WIDTHS) { await viewport(w); await noHorizontalScroll(`the operator's page, ${mode}, a new account, at ${w}px`); }
+}
+const madeName = await js(`document.getElementById("new-name").value`);
+await sendForm("new-form");
+check("the account is made, and its link is shown once with the text to send", await waitFor(`document.getElementById("made-text").value.includes("/#invite=${madeName}.")`, 10000), madeName);
+check("the list and the account show it", await js(`document.querySelector("#list tbody").textContent.includes("${madeName}") && document.getElementById("one-h").textContent === "Account ${madeName}" && document.getElementById("one-facts").textContent.includes("clear, allow")`));
+for (const mode of ["light", "dark"]) {
+  await theme(mode);
+  for (const w of WIDTHS) {
+    await viewport(w); await noHorizontalScroll(`the operator's page, ${mode}, an open account, at ${w}px`);
+    if (mode === "light" && (w === 320 || w === 1280)) await shot(`90-operator-${w}`);
+  }
+}
+const madeLink = (await js(`document.getElementById("made-text").value`)).match(/#invite=\S+/)[0];
+await js(`document.getElementById("made-done").click()`);
+check("hiding it removes the link from the page", await js(`document.getElementById("made").hidden && !document.documentElement.outerHTML.includes("#invite=") && document.getElementById("made-text").value === ""`));
+await enter("token-label", "ci"); await sendForm("token-form");
+check("a token is shown once", await waitFor(`document.getElementById("made-text").value.startsWith("cph_") && !document.getElementById("tokens").hidden`, 5000));
+await js(`document.getElementById("made-done").click(); document.querySelector("#tokens button").click()`);
+check("and revoked", await waitFor(`document.getElementById("tokens").hidden`, 5000));
+await enter("link-days", "1"); await sendForm("link-form");
+check("a new link replaces the first", await waitFor(`document.getElementById("made-text").value.includes("/#invite=${madeName}.") && !document.getElementById("made-text").value.includes(${JSON.stringify(madeLink)})`, 5000));
+await enter("close-name", "another"); await sendForm("close-form");
+check("closing needs the account's name", await waitFor(`${operatorError}.includes("does not match")`, 5000));
+await enter("close-name", madeName); await sendForm("close-form");
+check("and then the account is gone", await waitFor(`!document.querySelector("#list tbody").textContent.includes("${madeName}") && document.getElementById("one").hidden`, 5000));
+await send("Page.reload"); await sleep(300);
+check("a reload keeps the page open", await waitFor(`document.readyState === "complete" && !document.getElementById("app").hidden`, 5000));
+await js(`document.getElementById("end").click()`);
+check("the button ends it", await waitFor(`document.getElementById("app").hidden && document.getElementById("note").textContent.startsWith("This page has ended")`, 5000));
+await sleep(1500);
+check("and the server's process with it", await fetch(new URL(adminLink).origin).then(() => false, () => true));
 
 // 5. CSP: nothing so far, and the check itself works.
 await keepReports();
