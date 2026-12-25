@@ -353,6 +353,9 @@ for (const [path, answersPath, starts, tools] of fixtureRuns) {
   }
 }
 
+// Without the page's script a form sends itself, and with GET it would put a password into the address.
+check("every form posts", await js(`document.forms.length === 10 && [...document.forms].every((f) => f.method === "post")`));
+
 // The answers file the page starts from a CBOM: refused as it is, evaluated once its blanks are filled.
 await js(`document.getElementById("cbom-file").value = ""`);
 await js(`document.getElementById("answers-start").click()`);

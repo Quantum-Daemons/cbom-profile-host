@@ -37,7 +37,7 @@ class RequestTests(Case):
                 (404, "GET", "/api/products/x/y", None),
                 (404, "DELETE", "/api/products/x/y", None),
                 (422, "GET", "/api/history?date=yesterday", None),
-                (400, "GET", "/api/history?date=2026-12-25&page=x", None),
+                (400, "GET", "/api/history?page=x", None),
                 (400, "GET", "/api/history?date=2026-12-25&per_page=0", None),
                 (400, "POST", "/api/account/consent", {"version": "x", "more": 1}),
                 (400, "PATCH", "/api/account", {}),

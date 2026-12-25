@@ -57,7 +57,7 @@
     <h3 id="link-h">New link to set a password</h3>
     <p class="hint">For someone who has not logged in yet, or has forgotten the password. An earlier link stops working; a
       password that is set works until the new link is used. It also turns two-step login off, so be sure who asks.</p>
-    <form id="link-form" class="stack" aria-labelledby="link-h">
+    <form method="post" id="link-form" class="stack" aria-labelledby="link-h">
       <div class="field"><label for="link-days">Days the link lasts</label>
         <input id="link-days" type="number" min="1" max="14" value="3" required></div>
       <div><button type="submit" class="secondary">Make a link</button></div>
@@ -65,7 +65,7 @@
     <div id="again">
       <h3 id="again-h">Check of the Foreign User List</h3>
       <p class="hint">Needed again when the holder changes the details, also after a move to Japan.</p>
-      <form id="again-form" class="stack" aria-labelledby="again-h">
+      <form method="post" id="again-form" class="stack" aria-labelledby="again-h">
         <p id="again-about"></p>
         <div class="slot"></div>
         <div><button type="submit" class="secondary">Record the check</button></div>
@@ -73,7 +73,7 @@
     </div>
     <h3 id="token-h">API token</h3>
     <p class="hint">The holder can make one in the Account tab; then nobody else sees it.</p>
-    <form id="token-form" class="stack" aria-labelledby="token-h">
+    <form method="post" id="token-form" class="stack" aria-labelledby="token-h">
       <div class="field"><label for="token-label">Label</label>
         <input id="token-label" type="text" maxlength="64" autocomplete="off" required></div>
       <div><button type="submit" class="secondary">Make a token</button></div>
@@ -83,7 +83,7 @@
       <tbody></tbody>
     </table>
     <h3 id="close-h">Close the account</h3>
-    <form id="close-form" class="confirm stack" aria-labelledby="close-h">
+    <form method="post" id="close-form" class="confirm stack" aria-labelledby="close-h">
       <p id="close-hint">Deletes the log-in, the details, the history and the tokens. The billing record and the evidence of
         the export-control checks stay. It cannot be undone.</p>
       <div class="field"><label for="close-name">Type the account's name</label>
@@ -95,7 +95,7 @@
 
   <section aria-labelledby="new-h">
     <h2 id="new-h">New account</h2>
-    <form id="new-form" class="stack" aria-labelledby="new-h">
+    <form method="post" id="new-form" class="stack" aria-labelledby="new-h">
       <div class="field"><label for="new-company">Organization</label>
         <p id="new-company-hint" class="hint">As the person gave it, or as it publishes it. A person who works alone: the
           person's name.</p>

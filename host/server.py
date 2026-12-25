@@ -431,18 +431,16 @@ class App:
         if path == "/api/history":
             if method == "GET":
                 q = urllib.parse.parse_qs(environ.get("QUERY_STRING", ""))
+                page = self._query_int(q, "page", 0, 0, 100000)
+                per_page = self._query_int(q, "per_page", 100, 1, 1000)
                 if "date" in q:
                     date = q["date"][-1]
                     if not history_mod.DATE.match(date):
                         raise HTTPError(422, "date must be YYYY-MM-DD", "input_rejected")
-                    page = self._query_int(q, "page", 0, 0, 100000)
-                    per_page = self._query_int(q, "per_page", 100, 1, 1000)
                     data = self.history.page(name, page, per_page, date)
                     return _json(200, {"entries": data["entries"]} if data["total"] == 0 else data)
                 if self.history.list(name) == []:
                     return _json(200, {"entries": []})
-                page = self._query_int(q, "page", 0, 0, 100000)
-                per_page = self._query_int(q, "per_page", 100, 1, 1000)
                 return _json(200, self.history.page(name, page, per_page))
             self._require(method, "DELETE", environ)
             deleted = self.history.delete(name)
