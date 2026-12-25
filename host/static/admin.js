@@ -219,7 +219,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   byId("new-country").addEventListener("change", placeNewCheck);
   byId("new-company").addEventListener("change", () => {
     const word = (byId("new-company").value.toLowerCase().match(/[a-z0-9]+/) || ["account"])[0].slice(0, 20);
-    const end = [...crypto.getRandomValues(new Uint8Array(4))].map((n) => "abcdefghjkmnpqrstuvwxyz23456789"[n % 31]).join("");
+    const end = [...crypto.getRandomValues(new Uint8Array(4))].map((n) => "0abcdefghjkmnpqrstuvwxyz23456789"[n % 32]).join("");
     if (!byId("new-name").value) byId("new-name").value = word + "-" + end;
   });
   byId("made-copy").addEventListener("click", async () => {

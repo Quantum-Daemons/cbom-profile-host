@@ -32,14 +32,14 @@ import threading
 import time
 import unicodedata
 
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}\Z")
 SCRYPT_DEFAULT = {"n": 2 ** 15, "r": 8, "p": 1}
 DKLEN = 32
 MAXMEM = 128 * 1024 * 1024
 # NIST SP 800-63B-4 section 3.1.1.2: at least 15 characters for a password used alone, no rule on which characters,
 # and the whole password compared with a list of common and expected ones.
-MIN_PASSWORD = 15
-MAX_PASSWORD = 1024
+MIN_LENGTH = 15
+MAX_LENGTH = 1024
 # shortcut: a short list of common passwords this long, and this service's own names; load a published list of leaked
 # ones when accounts hold more than hashes, dates and counts.
 COMMON = frozenset((
@@ -95,6 +95,15 @@ def verify(record, password):
 _DUMMY = hash_password(secrets.token_urlsafe(16))
 
 
+def file_of(directory, name):
+    """The path of name's file in directory; ValueError unless name is one a user can have."""
+    base = os.path.abspath(directory)
+    path = os.path.normpath(os.path.join(base, "%s.json" % name))
+    if not (isinstance(name, str) and NAME_RE.match(name) and path.startswith(base + os.sep)):
+        raise ValueError("not a user name")
+    return path
+
+
 def load(path):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -124,10 +133,10 @@ def save(path, users):
 
 def problem(name, password):
     """Why password cannot be name's, or None."""
-    if not isinstance(password, str) or len(password) < MIN_PASSWORD:
-        return "a password has at least %d characters" % MIN_PASSWORD
-    if len(password) > MAX_PASSWORD:
-        return "a password has at most %d characters" % MAX_PASSWORD
+    if not isinstance(password, str) or len(password) < MIN_LENGTH:
+        return "a password has at least %d characters" % MIN_LENGTH
+    if len(password) > MAX_LENGTH:
+        return "a password has at most %d characters" % MAX_LENGTH
     if password.lower() in COMMON or password.lower() == name:
         return "this password is too easy to guess; several unrelated words make a good one"
     return None

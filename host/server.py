@@ -59,6 +59,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
 
 from . import accounts as accounts_mod
 from . import config as config_mod
@@ -429,7 +430,7 @@ class App:
             return self.evaluate(auth, environ)
         if path == "/api/history":
             if method == "GET":
-                q = _parse_qs(environ.get("QUERY_STRING", ""))
+                q = urllib.parse.parse_qs(environ.get("QUERY_STRING", ""))
                 if "date" in q:
                     date = q["date"][-1]
                     if not history_mod.DATE.match(date):
@@ -712,7 +713,7 @@ class App:
         return self._logged_in(name)
 
     def _check_password(self, name, password):
-        if not (isinstance(password, str) and 0 < len(password) <= users.MAX_PASSWORD):
+        if not (isinstance(password, str) and 0 < len(password) <= users.MAX_LENGTH):
             raise HTTPError(401, "wrong name or password")
         if not self.throttle.allowed(name):
             raise HTTPError(429, "too many failed logins; try again later")
@@ -1171,19 +1172,6 @@ class App:
 
 class _Strict(ValueError):
     pass
-
-
-def _parse_qs(query):
-    out = {}
-    for part in query.split("&"):
-        if not part:
-            continue
-        if "=" in part:
-            k, v = part.split("=", 1)
-        else:
-            k, v = part, ""
-        out.setdefault(k, []).append(v)
-    return out
 
 
 def _unique_keys(pairs):

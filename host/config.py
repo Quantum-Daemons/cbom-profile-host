@@ -9,7 +9,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_TOOLS_DIR = os.path.join(REPO, "submodules", "pkic-cbom", "docs", "methodology")
 
 MIB = 1024 * 1024
-OFFSET_RE = re.compile(r"^([+-])(\d{2}):(\d{2})$")
+OFFSET_RE = re.compile(r"^([+-])(\d{2}):(\d{2})\Z")
 # Credits last at most 6 months, and the monthly allowance counts by month:
 # the ledger that records both is kept at least this long.
 MIN_LEDGER_RETENTION_DAYS = 366
