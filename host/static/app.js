@@ -185,7 +185,10 @@ function renderSandbox(sb) {
       : "The isolation is not available, so checks are refused for now.";
 }
 
+let rulesNow = null;  // the pkic/cbom commit the service runs
+
 function renderStatus(s) {
+  rulesNow = s.toolCommit;
   const dl = byId("status");
   dl.replaceChildren();
   kv(dl, "Rules and tools", rulesLink(s.toolCommit));
@@ -209,8 +212,8 @@ function renderStatus(s) {
   }
   byId("run-button").disabled = s.sandbox.mode === "unavailable";
   byId("who").textContent = s.name;
-  byId("retention").textContent = "Lines older than " + s.retentionDays + " days are removed. The files themselves are " +
-    "never kept: compare the SHA-256 with your own copy to tell which file a line is about.";
+  byId("retention").textContent = "Entries older than " + s.retentionDays + " days are removed. The files themselves are " +
+    "never kept: compare the SHA-256 with your own copy to tell which file an entry is about.";
 }
 
 // ------------------------------------------------------------------ report
@@ -337,6 +340,7 @@ function digest(label, value) {
 }
 
 let historyCount = 0;
+const earlier = (e) => rulesNow !== null && e.toolCommit !== rulesNow;
 const NEWEST = 100;  // lines drawn before "Show all entries"
 
 function button(label, cls, action) {
@@ -356,6 +360,7 @@ async function loadHistory(all) {
   for (const e of all ? entries : entries.slice(0, NEWEST)) {
     const files = el("div");
     files.append(digest("CBOM", e.sha256), digest("Answers", e.answersSha256), digest("Rules", e.toolCommit));
+    if (earlier(e)) files.append(el("strong", "Earlier rules"));
     const tr = cells(["Date (UTC)", "Result", "Files and rules", "Steps"], [e.date, RESULT_TEXT[e.result] || e.result || "",
       files, list(e.steps.map((s) => stepName(s) + ": " + endedText(s) + (countsText(s) ? "; " + countsText(s) : "")))]);
     tr.cells[0].className = "date";
@@ -372,6 +377,12 @@ async function loadHistory(all) {
     }
     body.append(tr);
   }
+  // A CBOM checked again under the current rules no longer counts.
+  const last = new Map(entries.slice().reverse().map((e) => [e.sha256, e]));
+  const due = [...last.values()].filter(earlier).length;
+  byId("rules-changed").hidden = due === 0;
+  byId("rules-changed").textContent = (due === 1 ? "1 CBOM was" : due + " CBOMs were") + " last checked under earlier " +
+    "rules and tools than the ones in use now. We keep no files, so upload a CBOM again to check it under the current ones.";
   byId("history-table").hidden = entries.length === 0;
   byId("history-empty").hidden = entries.length !== 0;
   byId("delete-history").disabled = byId("save-history").disabled = entries.length === 0;
