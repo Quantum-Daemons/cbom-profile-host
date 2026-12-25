@@ -13,6 +13,7 @@
 // these checks also has a control: a page broken on purpose, which it must
 // find. Screenshots and results.json go to <shots-dir>. tests/browser/run.sh
 // starts everything.
+import { createHmac } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -573,6 +574,35 @@ await load();
 await js(`(() => { const f = document.getElementById("login-form"); f.name.value = "guest"; f.password.value = "another long password"; f.requestSubmit(); })()`);
 await waitFor(`!document.getElementById("app").hidden`);
 await view("account");
+// Two-step login, with an authenticator app of our own (RFC 6238).
+const appCode = (key, off = 0) => {
+  const bits = [...key.replaceAll(" ", "")].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + off));
+  const h = createHmac("sha1", Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)))).update(step).digest();
+  return String((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1000000).padStart(6, "0");
+};
+const secondStep = (form, fields) => js(`(() => { const f = document.getElementById("${form}"); Object.entries(${JSON.stringify(fields)}).forEach(([k, v]) => { f.elements[k].value = v; }); f.requestSubmit(); })()`);
+await secondStep("two-step-start", { current: "another long password" });
+check("turning two-step login on shows a key for the app", await waitFor(`!document.getElementById("two-step-confirm").hidden && document.getElementById("two-step-key").value.length === 39 && document.getElementById("two-step-uri").protocol === "otpauth:"`, 10000));
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`turning two-step login on at ${w}px`); if (w === 1280) await shot("06-two-step"); }
+const appKey = await js(`document.getElementById("two-step-key").value`);
+await secondStep("two-step-confirm", { code: appCode(appKey, -1) });
+check("a code of the app turns it on, and the key leaves the page", await waitFor(`!document.getElementById("two-step-stop").hidden && document.getElementById("two-step-key").value === ""`, 10000));
+await js(`document.getElementById("logout").click()`);
+await waitFor(`!document.getElementById("login").hidden`, 5000);
+await secondStep("login-form", { name: "guest", password: "another long password" });
+check("the login then asks for a code", await waitFor(`!document.getElementById("login-code-field").hidden && document.activeElement.id === "login-code"`, 10000));
+await noHorizontalScroll("the login with a code");
+await secondStep("login-form", { code: appCode(appKey) });
+check("and takes it", await waitFor(`!document.getElementById("app").hidden && document.getElementById("login-password").value === ""`, 10000));
+await view("account");
+check("with two-step login a new password asks for the code too", await waitFor(`!document.getElementById("password-code-field").hidden && document.getElementById("password-code").required`, 10000));
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the password form with a code at ${w}px`); }
+await secondStep("password-form", { current: "another long password", password: "another long password", again: "another long password", code: "000000" });
+check("a wrong code changes nothing", await waitFor(`document.getElementById("password-error").textContent.startsWith("wrong code")`, 10000));
+await secondStep("password-form", { code: appCode(appKey, 1) });
+check("and the right one changes it", await waitFor(`document.getElementById("password-status").textContent.startsWith("Changed.")`, 10000));
 await js(`document.getElementById("close-account").click()`);
 check("closing asks first and focuses Cancel", await js(`!document.getElementById("close-confirm").hidden && document.activeElement.id === "close-no"`));
 await js(`document.getElementById("close-yes").click()`);
@@ -591,6 +621,7 @@ for (const [path, mode] of [["/legal", "dark"], ["/order", "light"], ["/legal", 
 }
 
 // The operator's page: an account from the form to its first log-in, and every action on it.
+await js(`fetch("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "tester", password: ${JSON.stringify(password)} }) }).then((r) => r.status)`);
 await js(`localStorage.clear()`);
 await keepReports();
 await send("Page.navigate", { url: adminLink });
@@ -611,6 +642,7 @@ for (const mode of ["light", "dark"]) {
 const madeName = await js(`document.getElementById("new-name").value`);
 await sendForm("new-form");
 check("the account is made, and its link is shown once with the text to send", await waitFor(`document.getElementById("made-text").value.includes("/#invite=${madeName}.")`, 10000), madeName);
+check("the operator's page says who is logged in", await js(`/^Logged in now: tester \\(last used .+ ago\\)\\. An update/.test(document.getElementById("now").textContent) && document.querySelector("#list tbody").textContent.includes("Not logged in")`), await js(`document.getElementById("now").textContent`));
 check("the list and the account show it", await js(`document.querySelector("#list tbody").textContent.includes("${madeName}") && document.getElementById("one-h").textContent === "Account ${madeName}" && document.getElementById("one-facts").textContent.includes("clear, allow")`));
 for (const mode of ["light", "dark"]) {
   await theme(mode);

@@ -169,7 +169,7 @@ hashes are kept in `users.json` in the data volume.
 sh deploy/admin.sh <ssh-destination>
 ```
 
-opens a page on your own computer that lists the accounts, makes a new one
+opens a page on your own computer that lists the accounts and who is logged in now, makes a new one
 with its details, its export-control check and its invite link (with the text
 to send), makes a new link for a forgotten password, records a new check,
 makes and revokes API tokens, and closes an account.
@@ -202,6 +202,8 @@ for 3 days (`invite alice 14` for up to 14), and lets alice set a password that 
 alice only. A new invite replaces the earlier one, and also serves for a
 forgotten password: the old one works until the link is used, and then every
 session of that account ends. The file keeps the SHA-256 of the link's token.
+It also turns two-step login off, which a user can turn on in the Account tab
+(RFC 6238, any authenticator app; the app's key is kept in the same file).
 Someone who is logged in can change their password on the page: that ends
 their other sessions and leaves their API tokens, which are revoked one by one.
 
@@ -388,6 +390,25 @@ replaceable. `restore <archive.tar.gz>
 the target, refuses a non-empty target, and prints what it restored; restore
 into a new or empty volume, not over the live data directory. A restore test
 is in `tests/test_stage.py` (`BackupTests`).
+
+## Before an update
+
+```
+docker exec cbom-profile-host python -m host.sessions
+```
+
+names who is logged in and when each last used the service, and says whether it
+is quiet: no session used and no check recorded for five minutes. The exit code
+is 1 while it is not, so a script can wait for it. A check
+sent with an API token shows only once it has ended. An update keeps everyone
+logged in; it can only stop a check that is running.
+
+## Going back to an earlier image
+
+An image from before two-step login (made before 25 December 2026) reads the
+same users file but does not ask for the code, and a password change there
+removes the app's key. Before going back to one, see in the Accounts list of
+the operator's page who has two-step login on, and tell them.
 
 ## Checking an image
 

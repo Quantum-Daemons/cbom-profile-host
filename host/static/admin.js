@@ -75,14 +75,22 @@ function showLink(made) {
 }
 
 const day = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-const loginText = (a) => (a.password ? "Password set" : a.inviteEnds ? "Link open" : "Link ended, no password") +
+const loginText = (a) => (a.password ? (a.twoStep ? "Password and two-step login set" : "Password set") : a.inviteEnds ? "Link open" : "Link ended, no password") +
   (a.password && a.inviteEnds ? "; a new link is open" : "") +
   (a.inviteEnds ? " until " + day(new Date(a.inviteEnds * 1000)) : "");
+const minutes = (seconds) => { const m = Math.max(0, Math.round((Date.now() / 1000 - seconds) / 60));
+  return m === 0 ? "less than a minute ago" : m + (m === 1 ? " minute ago" : " minutes ago"); };
+const nowText = (a) => a.sessions.length === 0 ? "Not logged in"
+  : (a.sessions.length === 1 ? "Logged in" : a.sessions.length + " sessions") + ", last used " + minutes(a.sessions[0].lastUsed);
 const checksText = (a) => a.checks ? a.checks + ", last on " + a.lastCheck : "None yet";
 
 function draw() {
   byId("note").textContent = "This page runs only while the command does, and ends in " + state.endsInMinutes +
     " minutes at the latest.";
+  const here = state.accounts.filter((a) => a.sessions.length);
+  byId("now").textContent = here.length === 0 ? "Nobody is logged in."
+    : `Logged in now: ${here.map((a) => a.name + " (last used " + minutes(a.sessions[0].lastUsed) + ")").join(", ")}. ` +
+      "An update of the service keeps them logged in; a check that runs longer than 8 seconds is stopped by it, and not counted.";
   byId("none").hidden = state.accounts.length > 0;
   byId("list").hidden = state.accounts.length === 0;
   byId("list").tBodies[0].replaceChildren(...state.accounts.map((a) => {
@@ -95,7 +103,7 @@ function draw() {
     last.append(show1);
     row.append(el("td", a.name, "Account"),
       el("td", a.company ? a.company + ", " + countryName(a.country) : "Nothing entered yet", "Organization"),
-      el("td", loginText(a), "Log-in"), el("td", checksText(a), "Checks"), last);
+      el("td", loginText(a) + ". " + nowText(a), "Log-in"), el("td", checksText(a), "Checks"), last);
     return row;
   }));
   drawOne();
@@ -108,7 +116,7 @@ function drawOne() {
   byId("one-h").textContent = "Account " + a.name;
   const s = a.screening;
   const facts = [["Organization", a.company || "Nothing entered yet"], ["Place", [a.location, countryName(a.country)].filter(Boolean).join(", ")],
-    ["Use", a.purpose], ["Log-in", loginText(a)], ["Can run a check", a.usable ? "Yes" : "No: " + a.reason],
+    ["Use", a.purpose], ["Log-in", loginText(a)], ["Now", nowText(a)], ["Can run a check", a.usable ? "Yes" : "No: " + a.reason],
     ["Terms " + state.termsVersion, a.termsAccepted ? "Accepted on " + a.termsAccepted.slice(0, 10) : "Not accepted yet; only the holder can"],
     ["Foreign User List", !a.needsCheck ? "Not needed" : s ? `${s.result}, ${s.decision} (${s.date}, list ${s.listVersion}, by ${s.checker})` : "No check yet for these details"],
     ["Checks", checksText(a)]];
@@ -223,6 +231,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       byId("made-status").textContent = "The browser did not allow it. The text is selected: copy it with the keyboard.";
     }
   });
+  byId("again-list").addEventListener("click", () => act(load));
   byId("made-done").addEventListener("click", () => { byId("made-text").value = ""; byId("made").hidden = true; });
   byId("end").addEventListener("click", () => act(async () => {
     await call("POST", "/api/end");

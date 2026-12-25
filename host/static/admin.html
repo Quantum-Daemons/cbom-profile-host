@@ -41,6 +41,8 @@
 <div id="app" hidden>
   <section aria-labelledby="list-h">
     <h2 id="list-h">Accounts</h2>
+    <p id="now" role="status"></p>
+    <div class="actions"><button id="again-list" type="button" class="secondary">Look again</button></div>
     <p id="none" class="none" hidden>No account yet.</p>
     <table id="list">
       <thead><tr><th scope="col">Account</th><th scope="col">Organization</th><th scope="col">Log-in</th>
@@ -54,7 +56,7 @@
     <dl id="one-facts" class="kv"></dl>
     <h3 id="link-h">New link to set a password</h3>
     <p class="hint">For someone who has not logged in yet, or has forgotten the password. An earlier link stops working; a
-      password that is set works until the new link is used.</p>
+      password that is set works until the new link is used. It also turns two-step login off, so be sure who asks.</p>
     <form id="link-form" class="stack" aria-labelledby="link-h">
       <div class="field"><label for="link-days">Days the link lasts</label>
         <input id="link-days" type="number" min="1" max="14" value="3" required></div>

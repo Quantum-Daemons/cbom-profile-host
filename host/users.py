@@ -10,7 +10,9 @@
 The file is read at each login, so a user added here can log in without a
 restart. The hash is for logging in only; nothing a user uploads is hashed
 here. An invite is kept as the SHA-256 of its token and the time it ends; the
-token itself is only in the link.
+token itself is only in the link. A user who turns two-step login on also has
+the key of their authenticator app here (RFC 6238), which the server needs to
+compute the same codes; using a new invite turns it off again.
 """
 
 import base64
@@ -23,10 +25,12 @@ import json
 import os
 import re
 import secrets
+import struct
 import sys
 import tempfile
 import threading
 import time
+import unicodedata
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 SCRYPT_DEFAULT = {"n": 2 ** 15, "r": 8, "p": 1}
@@ -129,16 +133,85 @@ def problem(name, password):
     return None
 
 
-def set_password(path, name, password):
+def set_password(path, name, password, since=None):
+    """The new mark(). With since, the mark that the caller's checks were made under: None, and no change, when it is
+    another by now."""
     with locked(path):
         users = load(path)
-        users[name] = hash_password(password)
+        if since is not None and _mark(users.get(name, {})) != since:
+            return None
+        two_step = {k: v for k, v in users.get(name, {}).items() if k == "totp"}
+        users[name] = {**hash_password(password), **two_step}
+        save(path, users)
+        return _mark(users[name])
+
+
+def totp(secret, counter):
+    """The six digits of RFC 6238 (HMAC-SHA-1, 30 s) that authenticator apps show for a base32 secret."""
+    digest = hmac.new(base64.b32decode(secret), struct.pack(">Q", counter), hashlib.sha1).digest()
+    start = digest[-1] & 15
+    return "%06d" % ((struct.unpack(">I", digest[start:start + 4])[0] & 0x7fffffff) % 10 ** 6)
+
+
+def _counter(secret, code, after, now):
+    """The time step whose code this is: now, or one step off for a slow clock; None for a wrong or an old code."""
+    step = int(now) // 30
+    # A Japanese keyboard can type the digits at full width.
+    given = unicodedata.normalize("NFKC", code).encode("utf-8", "replace") if isinstance(code, str) else b""
+    for counter in (step - 1, step, step + 1):
+        if counter > after and hmac.compare_digest(totp(secret, counter).encode(), given):
+            return counter
+    return None
+
+
+def two_step(path, name):
+    return "totp" in load(path).get(name, {})
+
+
+def turn_on(path, name, secret, code, now=None):
+    """Keep secret for name once a code shows that the app has it."""
+    counter = _counter(secret, code, 0, time.time() if now is None else now)
+    if counter is None:
+        return False
+    with locked(path):
+        users = load(path)
+        if name not in users or "totp" in users[name]:      # removed, or turned on by another session, since the start
+            return False
+        users[name]["totp"] = {"secret": secret, "used": counter}
+        save(path, users)
+        return True
+
+
+def use_code(path, name, code, now=None):
+    """True for name's current code; each works once."""
+    with locked(path):
+        users = load(path)
+        kept = users.get(name, {}).get("totp")
+        counter = kept and _counter(kept["secret"], code, kept["used"], time.time() if now is None else now)
+        if not counter:
+            return False
+        kept["used"] = counter
+        save(path, users)
+        return True
+
+
+def turn_off(path, name):
+    with locked(path):
+        users = load(path)
+        users.get(name, {}).pop("totp", None)
         save(path, users)
 
 
 def mark(path, name):
-    """What changes whenever the password does; None without a password."""
-    return load(path).get(name, {}).get("scrypt", {}).get("salt")
+    """What changes with the password and with two-step login; None without a password. A session keeps the mark from
+    before its login was checked, so it ends when either changed since."""
+    return _mark(load(path).get(name, {}))
+
+
+def _mark(record):
+    if "scrypt" not in record:
+        return None
+    return hashlib.sha256((record["scrypt"]["salt"] + record.get("totp", {}).get("secret", "")).encode()).hexdigest()
 
 
 def remove(path, name):

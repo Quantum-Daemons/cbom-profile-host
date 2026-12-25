@@ -490,6 +490,14 @@ async function loadAccount() {
   byId("terms-state").textContent = accepted ? "Terms version " + account.termsVersion + " accepted on " +
     account.consentedAt.slice(0, 10) + "." : "";
 
+  const twoStep = r.data.twoStep;
+  byId("two-step-state").textContent = twoStep ? "On: a login needs a code from your authenticator app." : "Off.";
+  byId("two-step-start").hidden = twoStep;
+  byId("password-code-field").hidden = !twoStep;
+  byId("password-code").required = twoStep;
+  byId("two-step-confirm").hidden = true;
+  byId("two-step-stop").hidden = !twoStep;
+
   const kept = account.retentionDays;
   byId("keep-days").replaceChildren(...[kept, 180, 90, 30, 7, 1].filter((d, i) => i === 0 || d < kept).map((d) => {
     const o = el("option", d + (d === kept ? " (now)" : ""));
@@ -556,12 +564,39 @@ document.addEventListener("DOMContentLoaded", () => {
   byId("login-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const f = ev.target;
-    const r = await api("POST", "/auth/login", { name: f.name.value, password: f.password.value });
+    const r = await api("POST", "/auth/login", { name: f.name.value, password: f.password.value,
+      ...(f.code.value && { code: f.code.value }) });
+    const msg = byId("login-error"), needsCode = !!(r.data && r.data.needsCode);
+    // The password stays in its field only while the code is asked for.
+    byId("login-code-field").hidden = !needsCode;
+    f.code.required = needsCode;
+    f.code.value = "";
+    if (needsCode) { msg.textContent = r.data.error; f.code.focus(); return; }
     f.password.value = "";
-    const msg = byId("login-error");
     if (r.status === 200) { msg.textContent = ""; await start(); byId("main").focus(); }
     else { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); }
   });
+
+  for (const [step, path] of [["start", "start"], ["confirm", "confirm"], ["stop", "stop"]]) {
+    byId("two-step-" + step).addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const f = ev.target, body = {};
+      for (const field of ["current", "code"]) if (f.elements[field]) body[field] = f.elements[field].value;
+      f.reset();
+      const r = await api("POST", "/api/account/two-step/" + path, body);
+      byId("two-step-error").textContent = r.status === 200 ? "" : (r.data && r.data.error) || ("HTTP " + r.status);
+      if (step === "start" && r.status === 200) {
+        byId("two-step-start").hidden = true;
+        byId("two-step-confirm").hidden = false;
+        byId("two-step-key").value = r.data.secret.match(/.{4}/g).join(" ");
+        byId("two-step-uri").href = r.data.uri;
+        byId("two-step-code").focus();
+        return;
+      }
+      if (step !== "start") byId("two-step-key").value = "";
+      await loadAccount();
+    });
+  }
 
   byId("invite-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -642,7 +677,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const msg = byId("password-error");
     byId("password-status").textContent = msg.textContent = "";
     if (f.password.value !== f.again.value) { msg.textContent = "The two passwords differ."; return; }
-    const r = await api("POST", "/api/account/password", { current: f.current.value, new: f.password.value });
+    const r = await api("POST", "/api/account/password", { current: f.current.value, new: f.password.value, ...(f.code.required && { code: f.code.value }) });
     if (r.status !== 200) { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); return; }
     f.reset();
     byId("password-status").textContent = "Changed. Your other sessions have ended.";

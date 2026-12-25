@@ -48,6 +48,10 @@
       <input id="login-password" name="password" type="password"
              autocomplete="current-password" required>
     </div>
+    <div class="field" id="login-code-field" hidden>
+      <label for="login-code">Code from your authenticator app</label>
+      <input id="login-code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+    </div>
     <div><button type="submit" class="primary">Log in</button></div>
   </form>
   <p id="login-error" class="error" role="alert"></p>
@@ -413,6 +417,8 @@ jobs:
         <label for="password-again">The new password again</label>
         <input id="password-again" name="again" type="password" autocomplete="new-password" required>
       </div>
+      <div class="field" id="password-code-field" hidden><label for="password-code">Code from your authenticator app</label>
+        <input id="password-code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div>
       <div><button type="submit" class="secondary">Change password</button></div>
     </form>
     <p id="password-status" role="status"></p>
@@ -420,6 +426,34 @@ jobs:
   </section>
 
   <section aria-labelledby="close-h">
+    <h3 id="two-step-h">Two-step login</h3>
+    <p id="two-step-state" role="status"></p>
+    <form id="two-step-start" class="stack" aria-labelledby="two-step-h">
+      <p>With an authenticator app, a login also needs the six digits that the app shows. We keep the app's key to check
+        them. If you lose the app, ask the operator for a new link. API tokens work as before.</p>
+      <input type="text" name="username" autocomplete="username" hidden>
+      <div class="field"><label for="two-step-current">Current password</label>
+        <input id="two-step-current" name="current" type="password" autocomplete="current-password" required></div>
+      <div><button type="submit" class="secondary">Turn it on</button></div>
+    </form>
+    <form id="two-step-confirm" class="stack" aria-labelledby="two-step-h" hidden>
+      <div class="field"><label for="two-step-key">Key for your app</label>
+        <p id="two-step-key-hint" class="hint">In the app, add an account by typing this key (time-based, six digits), or
+          <a id="two-step-uri" href="">open it in an app on this device</a>.</p>
+        <input id="two-step-key" type="text" readonly aria-describedby="two-step-key-hint"></div>
+      <div class="field"><label for="two-step-code">The code that the app shows now</label>
+        <input id="two-step-code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div>
+      <div><button type="submit" class="primary">Confirm</button></div>
+    </form>
+    <form id="two-step-stop" class="stack" aria-labelledby="two-step-h" hidden>
+      <input type="text" name="username" autocomplete="username" hidden>
+      <div class="field"><label for="two-step-off-current">Current password</label>
+        <input id="two-step-off-current" name="current" type="password" autocomplete="current-password" required></div>
+      <div class="field"><label for="two-step-off-code">Code from the app</label>
+        <input id="two-step-off-code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div>
+      <div><button type="submit" class="secondary">Turn it off</button></div>
+    </form>
+    <p id="two-step-error" class="error" role="alert"></p>
     <h3 id="close-h">Close your account</h3>
     <p>Your login, details, history and API tokens are deleted. The billing record stays; it holds no file, SHA-256 or finding.
       For an organization outside Japan its name, its country and the record of our export-control check stay too.</p>

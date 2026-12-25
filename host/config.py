@@ -58,6 +58,7 @@ class Config:
     port: int
     data_dir: str
     users_file: str
+    sessions_file: str
     tools_dir: str
     tool_commit: str
     tmp_dir: str
@@ -116,6 +117,7 @@ def from_env(env=None):
         port=_int(env, "CBOM_HOST_PORT", 8080),
         data_dir=data_dir,
         users_file=env.get("CBOM_HOST_USERS_FILE") or os.path.join(data_dir, "users.json"),
+        sessions_file=os.path.join(data_dir, "sessions.json"),
         tools_dir=env.get("CBOM_HOST_TOOLS_DIR") or DEFAULT_TOOLS_DIR,
         tool_commit=env.get("CBOM_HOST_TOOL_COMMIT") or "",
         tmp_dir=env.get("CBOM_HOST_TMP_DIR") or "",

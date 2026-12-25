@@ -30,7 +30,7 @@ import threading
 import time
 
 from . import accounts as accounts_mod
-from . import config, history, httpd, idempotency, legal, products, users
+from . import config, history, httpd, idempotency, legal, products, sessions, users
 from .ledger import Ledger, utc_now
 from .server import COMMON_HEADERS, STATIC, STATUS_TEXT, HTTPError, _json, close_account, read_json
 
@@ -147,6 +147,9 @@ class Admin:
     def overview(self):
         records, state = users.load(self.cfg.users_file), self.accounts.read()["accounts"]
         now, rows, versions = time.time(), [], []
+        live = sessions.load(self.cfg.sessions_file)
+        for key in sessions.ended(live, self.cfg.session_idle_seconds, self.cfg.session_max_seconds, now):
+            del live[key]
         for acct in state.values():
             versions += [(s["date"], s["listVersion"], s["checker"]) for s in acct.get("screenings", [])]
         for name in sorted(records):
@@ -155,10 +158,12 @@ class Admin:
             entries = self.history.list(name)
             rows.append({
                 "name": name, **{k: acct.get(k, "") for k in DETAILS},
-                "password": "scrypt" in records[name],
+                "password": "scrypt" in records[name], "twoStep": "totp" in records[name],
                 "inviteEnds": invited["expires"] if invited and invited["expires"] > now else None,
                 "termsAccepted": acct.get("consentedAt") if acct.get("termsVersion") == legal.TERMS_VERSION else None,
                 "needsCheck": accounts_mod.needs_check(acct), "screening": acct.get("screening"), "usable": ok, "reason": why,
+                "sessions": sorted(({"since": int(s["created"]), "lastUsed": int(s["seen"])} for s in live.values()
+                                    if s["name"] == name), key=lambda s: -s["lastUsed"]),
                 "checks": len(entries), "lastCheck": max((e.get("date") or "" for e in entries), default=""),
                 "tokens": self.accounts.tokens_list(name)})
         return {"accounts": rows, "countries": sorted(COUNTRIES), "termsVersion": legal.TERMS_VERSION,

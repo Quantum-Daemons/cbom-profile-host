@@ -1,18 +1,21 @@
+import base64
 import concurrent.futures
 import contextlib
 import io
+import json
 import os
 import re
 import stat
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
 import helpers
 from helpers import NAME, PASSWORD, ServerCase
 
-from host import accounts, users
+from host import accounts, server, sessions, users
 
 API_ROUTES = [("GET", "/api/status"), ("POST", "/api/evaluate"), ("GET", "/api/history"),
               ("DELETE", "/api/history"), ("GET", "/api/unknown"), ("PUT", "/api/history")]
@@ -225,6 +228,119 @@ class LoginTests(ServerCase):
                 self.assertNotIn(needle, page)
 
 
+class TwoStepTests(ServerCase):
+    sandbox_factory = staticmethod(lambda: helpers.FakeSandbox())
+
+    def setUp(self):
+        super().setUp()
+        clock = mock.patch.object(users, "time", types.SimpleNamespace(time=lambda: 1.8e9))    # no step ends in a test
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def test_the_codes_are_those_of_rfc_6238(self):
+        secret = base64.b32encode(b"12345678901234567890").decode()      # appendix B, SHA-1; the last six of its eight digits
+        for seconds, digits in ((59, "94287082"), (1111111109, "07081804"), (1111111111, "14050471"),
+                                (1234567890, "89005924"), (2000000000, "69279037"), (20000000000, "65353130")):
+            self.assertEqual(users.totp(secret, seconds // 30), digits[2:])
+
+    def code(self, secret, off=0):
+        return users.totp(secret, int(1.8e9) // 30 + off)
+
+    def turn_on(self):
+        cookie = self.login()
+        path = "/api/account/two-step/"
+        self.assertEqual(self.request("POST", path + "start", {"current": "wrong password here"}, cookie=cookie)[0], 401)
+        secret = self.request("POST", path + "start", {"current": PASSWORD}, cookie=cookie)[2]["secret"]
+        self.assertEqual(self.request("GET", "/api/account", cookie=cookie)[2]["twoStep"], False)
+        status, headers, _ = self.request("POST", path + "confirm", {"code": self.code(secret, -1)}, cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)    # the other sessions end
+        return secret, headers["Set-Cookie"].split(";", 1)[0]
+
+    def log_in(self, **more):
+        return self.request("POST", "/auth/login", {"name": NAME, "password": PASSWORD, **more})
+
+    def test_a_login_needs_password_and_code_and_a_code_works_once(self):
+        secret, _ = self.turn_on()
+        status, headers, data = self.log_in()
+        self.assertEqual((status, data["needsCode"], headers["Set-Cookie"]), (401, True, None))
+        self.assertEqual(self.log_in(code=self.code(secret, -1))[0], 401)       # used to turn it on
+        self.assertEqual(self.log_in(code=self.code(secret, -5))[0], 401)
+        code = self.code(secret)
+        self.assertNotIn("needsCode", self.request("POST", "/auth/login", {"name": NAME, "password": "no", "code": code})[2])
+        self.assertEqual(self.log_in(code=code)[0], 200)
+        self.assertEqual(self.log_in(code=code)[0], 401)
+
+    def test_wrong_codes_are_limited_like_wrong_passwords(self):
+        secret, _ = self.turn_on()
+        for _ in range(5):
+            self.assertEqual(self.log_in(code="00000x")[0], 401)
+        self.assertEqual(self.log_in(code=self.code(secret))[0], 429)
+
+    def test_the_password_alone_does_not_clear_the_count_of_wrong_codes(self):
+        secret, cookie = self.turn_on()
+        same = {"current": PASSWORD, "new": PASSWORD}
+        for _ in range(5):
+            self.assertEqual(self.request("POST", "/api/account/two-step/stop", {"current": PASSWORD, "code": "000000"}, cookie=cookie)[0], 401)
+            self.assertIn(self.request("POST", "/api/account/password", same, cookie=cookie)[0], (401, 429))
+        self.assertEqual(self.request("POST", "/api/account/two-step/stop", {"current": PASSWORD, "code": self.code(secret)}, cookie=cookie)[0], 429)
+        self.assertTrue(users.two_step(self.cfg.users_file, NAME))
+
+    def test_a_login_checked_before_a_change_gives_no_session_after_it(self):
+        """The password was right and two-step login off when the login was checked; it is on when the session begins."""
+        succeeded = self.app.throttle.succeeded
+        def between(name):
+            self.app.throttle.succeeded = succeeded
+            secret = base64.b32encode(b"12345678901234567890").decode()
+            self.assertTrue(users.turn_on(self.cfg.users_file, NAME, secret, self.code(secret)))
+            self.assertFalse(users.turn_on(self.cfg.users_file, NAME, secret, self.code(secret, 1)))     # it is on already
+        self.app.throttle.succeeded = between
+        status, headers, _ = self.log_in()
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request("GET", "/api/status", cookie=headers["Set-Cookie"].split(";", 1)[0])[0], 401)
+
+    def test_a_new_password_checked_before_a_change_is_refused_after_it(self):
+        cookie, secret = self.login(), base64.b32encode(b"12345678901234567890").decode()
+        change = {"current": PASSWORD, "new": "another long password"}
+        set_password = users.set_password
+        def between(*args, **kwargs):
+            self.assertTrue(users.turn_on(self.cfg.users_file, NAME, secret, self.code(secret)))
+            return set_password(*args, **kwargs)
+        with mock.patch.object(users, "set_password", between):
+            status, headers, _ = self.request("POST", "/api/account/password", change, cookie=cookie)
+        self.assertEqual((status, headers["Set-Cookie"]), (409, None))
+        self.assertTrue(users.check(self.cfg.users_file, NAME, PASSWORD))
+
+    def test_digits_as_a_japanese_keyboard_types_them(self):
+        secret, _ = self.turn_on()
+        wide = self.code(secret).translate({48 + d: 0xFF10 + d for d in range(10)})
+        for wrong in ("\ud83d\ude00" * 3, "\ud800" * 6, "１２３", 123456):
+            self.assertEqual(self.log_in(code=wrong)[0], 401)
+        self.assertEqual(self.log_in(code=wide)[0], 200)
+
+    def test_a_new_password_keeps_it_and_a_new_link_turns_it_off(self):
+        secret, cookie = self.turn_on()
+        change = {"current": PASSWORD, "new": "another long password"}
+        status, headers, data = self.request("POST", "/api/account/password", change, cookie=cookie)
+        self.assertEqual((status, data["needsCode"], headers["Set-Cookie"]), (401, True, None))
+        self.assertEqual(self.request("POST", "/api/account/password", {**change, "code": self.code(secret)}, cookie=cookie)[0], 200)
+        self.assertTrue(users.two_step(self.cfg.users_file, NAME))
+        token = users.invite(self.cfg.users_file, NAME)
+        self.assertTrue(users.two_step(self.cfg.users_file, NAME))
+        self.assertEqual(self.request("POST", "/auth/invite", {"name": NAME, "token": token, "password": PASSWORD})[0], 200)
+        self.assertEqual(self.log_in()[0], 200)
+
+    def test_turning_it_off_needs_both(self):
+        secret, cookie = self.turn_on()
+        path = "/api/account/two-step/"
+        self.assertEqual(self.request("POST", path + "start", {"current": PASSWORD}, cookie=cookie)[0], 422)
+        self.assertEqual(self.request("POST", path + "stop", {"current": PASSWORD, "code": "00000x"}, cookie=cookie)[0], 401)
+        self.assertEqual(self.request("POST", path + "stop", {"current": PASSWORD, "code": self.code(secret)}, cookie=cookie)[0], 200)
+        self.assertEqual(self.log_in()[0], 200)
+        token, _ = self.app.accounts.add_token(NAME, "ci")
+        self.assertEqual(self.request("POST", path + "start", {"current": PASSWORD}, token=token)[0], 403)
+
+
 class SessionExpiryTests(ServerCase):
     sandbox_factory = staticmethod(lambda: helpers.FakeSandbox())
 
@@ -245,6 +361,117 @@ class SessionExpiryTests(ServerCase):
             self.clock.now += self.cfg.session_idle_seconds - 60
             self.request("GET", "/api/status", cookie=cookie)
         self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+
+
+class RestartTests(ServerCase):
+    """What an update of the service does: a new process on the same data."""
+    sandbox_factory = staticmethod(lambda: helpers.FakeSandbox())
+
+    def restart(self):
+        self.app = self.make_app(self.cfg)
+        self.httpd.set_app(self.app)
+
+    def test_a_session_outlives_the_process_and_ends_as_before(self):
+        cookie, other = self.login(), self.login()
+        with open(self.cfg.sessions_file, encoding="utf-8") as fh:
+            kept = fh.read()
+        self.assertNotIn(cookie.split("=", 1)[1], kept)
+        self.assertEqual(stat.S_IMODE(os.stat(self.cfg.sessions_file).st_mode), 0o600)
+        self.restart()
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 200)
+        self.assertEqual(self.request("POST", "/auth/logout", {}, cookie=cookie)[0], 200)
+        self.restart()
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+        self.assertEqual(self.request("GET", "/api/status", cookie=other)[0], 200)
+        users.set_password(self.cfg.users_file, NAME, "changed while the service was down")
+        self.restart()
+        self.assertEqual(self.request("GET", "/api/status", cookie=other)[0], 401)
+
+    def test_the_times_go_on_and_an_ended_session_leaves_the_file(self):
+        cookie = self.login()
+        for age in ({"seen": -self.cfg.session_idle_seconds - 5}, {"created": -self.cfg.session_max_seconds - 5}):
+            items = sessions.load(self.cfg.sessions_file)
+            [key] = items
+            before = dict(items[key])
+            items[key].update({k: v + before[k] for k, v in age.items()})
+            with open(self.cfg.sessions_file, "w", encoding="utf-8") as fh:
+                json.dump({"format": sessions.FORMAT, "sessions": items}, fh)
+            self.restart()
+            self.app.sessions.expire(self.app.mark)
+            self.assertEqual(sessions.load(self.cfg.sessions_file), {})
+            self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+            cookie = self.login()
+
+    def test_a_file_that_cannot_be_read_or_written_only_costs_the_login(self):
+        cookie = self.login()
+        for text in ("", "[]", '{"sessions": {"x": 1}}', '{"sessions": {"x": {"name": 1, "mark": "", "created": 0, "seen": 0}}}'):
+            with open(self.cfg.sessions_file, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            self.restart()
+            self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+        kept = self.login()
+        with mock.patch.object(sessions.tempfile, "mkstemp", side_effect=OSError(28, "no space")):
+            cookie = self.login()
+            self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 200)
+            self.assertEqual(self.request("POST", "/auth/logout", {}, cookie=kept)[0], 200)
+        self.restart()
+        self.assertEqual(self.request("GET", "/api/status", cookie=kept)[0], 401)      # a logout that was not written
+
+    def test_a_time_that_lies_ahead_or_is_no_number_ends_the_session(self):
+        for wrong in ({"seen": time.time() + 9e6}, {"created": time.time() + 9e6}, {"seen": float("nan")}, {"created": float("inf")}):
+            cookie = self.login()
+            items = sessions.load(self.cfg.sessions_file)
+            for v in items.values():
+                v.update(wrong)
+            with open(self.cfg.sessions_file, "w", encoding="utf-8") as fh:
+                json.dump({"format": sessions.FORMAT, "sessions": items}, fh)
+            self.restart()
+            self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+
+    def look(self):
+        """What the operator sees before an update: (exit code, text)."""
+        with mock.patch.object(sessions.config, "from_env", return_value=self.cfg), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            return sessions.main(), out.getvalue()
+
+    def test_the_look_before_an_update(self):
+        code, text = self.look()
+        self.assertEqual((code, text.count("nobody")), (0, 1))
+        self.login()
+        code, text = self.look()
+        self.assertEqual(code, 1)
+        self.assertRegex(text, "(?m)^logged in: %s, last used [01] min ago$" % NAME)
+        idle = time.time() + sessions.QUIET_SECONDS + 61
+        with mock.patch.object(sessions.time, "time", return_value=idle):
+            self.assertEqual(self.look()[0], 0)
+        self.app.sessions.drop_account(NAME)
+        self.assertEqual(self.look()[0], 0)
+        self.app.history.add(NAME, {"sha256": "a" * 64, "date": "2026-12-25", "toolCommit": "unknown", "steps": []})     # sent with a token
+        code, text = self.look()
+        self.assertEqual((code, "nobody" in text), (1, True))
+
+    def test_a_background_step_that_fails_runs_again(self):
+        steps = []
+        def step():
+            steps.append(1)
+            if len(steps) == 1:
+                raise OSError(5, "input/output error")
+        stop = types.SimpleNamespace(wait=lambda _seconds: len(steps) == 2)
+        server._every(60, step)(stop)
+        self.assertEqual(len(steps), 2)
+
+    def test_what_the_file_holds(self):
+        self.login()
+        [kept] = sessions.load(self.cfg.sessions_file).values()
+        self.assertEqual((kept["created"] % 60, kept["seen"] % 60), (0, 0))
+        self.assertNotIn(users.load(self.cfg.users_file)[NAME]["scrypt"]["salt"], json.dumps(kept))
+        left = os.path.join(self.cfg.data_dir, ".sessions-killed")
+        open(left, "w").close()
+        self.restart()
+        self.assertFalse(os.path.exists(left))
+        users.remove(self.cfg.users_file, NAME)     # as the operator does when an account is closed
+        self.app.sessions.expire(self.app.mark)
+        self.assertEqual(sessions.load(self.cfg.sessions_file), {})
 
 
 class SecureCookieTests(ServerCase):

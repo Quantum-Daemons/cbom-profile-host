@@ -278,8 +278,11 @@ class App:
         _check_tmpfs_startup(cfg)
         self.toolset = toolset
         self.sandbox = sandbox
-        self.sessions = Sessions(cfg.session_idle_seconds, cfg.session_max_seconds, clock)
-        self.marks = {}     # name -> users.mark() at the last login
+        os.makedirs(cfg.data_dir, mode=0o700, exist_ok=True)
+        # Sessions outlive the process, so their times are the wall clock's; a test's clock is used as it is.
+        self.sessions = Sessions(cfg.sessions_file, cfg.session_idle_seconds, cfg.session_max_seconds,
+                                 time.time if clock is time.monotonic else clock)
+        self.enrolling = {}     # name -> the key shown on the page until its first code
         self.throttle = Throttle(clock=clock)
         self.history = history_mod.History(cfg.data_dir, cfg.retention_days)
         self.queue = RunQueue(cfg.max_parallel_runs, cfg.max_runs_per_account,
@@ -460,6 +463,9 @@ class App:
         if path == "/api/account/password":
             self._require(method, "POST", environ)
             return self.change_password(auth, environ)
+        if path.startswith("/api/account/two-step/") and path.rsplit("/", 1)[1] in ("start", "confirm", "stop"):
+            self._require(method, "POST", environ)
+            return self.two_step(auth, path.rsplit("/", 1)[1], environ)
         if path in ("/api/account", "/api/account/consent"):
             if path == "/api/account/consent":
                 self._require(method, "POST", environ)
@@ -473,6 +479,7 @@ class App:
                 return _json(200, {"account": self._account_view(name)})
             if method == "GET":
                 return _json(200, {"account": self._account_view(name),
+                                   "twoStep": users.two_step(self.cfg.users_file, name),
                                    "termsVersion": legal_mod.TERMS_VERSION,
                                    "billingEnabled": self.cfg.billing})
             if method in ("PATCH", "POST"):
@@ -628,11 +635,14 @@ class App:
                 return None
             found = self.accounts.token_account(value.strip())
             return Auth(found[0], "token", found[1]) if found else None
-        name = self.sessions.get(self._token(environ))
-        if name and self.marks.get(name) != users.mark(self.cfg.users_file, name):
+        name, mark = self.sessions.find(self._token(environ)) or (None, None)
+        if name and mark != self.mark(name):
             self.sessions.drop_account(name)    # the operator removed the account, or its password changed
             return None
         return Auth(name, "session") if name else None
+
+    def mark(self, name):
+        return users.mark(self.cfg.users_file, name)
 
     def _cookie(self, value, max_age):
         parts = ["%s=%s" % (self.cookie, value), "Path=/", "HttpOnly", "SameSite=Strict",
@@ -656,7 +666,47 @@ class App:
         if not (isinstance(name, str) and isinstance(password, str)
                 and users.NAME_RE.match(name)):
             raise HTTPError(401, "wrong name or password")
+        mark = self.mark(name)
         self._check_password(name, password)
+        self._second_step(name, body)
+        return self._logged_in(name, mark)
+
+    def _second_step(self, name, body):
+        """Nothing without two-step login; with it, body's code. For each request that ends in a new session."""
+        if users.two_step(self.cfg.users_file, name):
+            if body.get("code") is None:
+                raise HTTPError(401, "enter the code from your authenticator app", extra={"needsCode": True})
+            self._check_code(name, body["code"])
+
+    def _check_code(self, name, code):
+        """After the password. A wrong code counts as a failed login, so six digits cannot be tried at will."""
+        # shortcut: the count is in memory, so a restart of the service gives five more tries; keep it in a file when
+        # restarts can be caused from outside.
+        if not self.throttle.allowed(name):
+            raise HTTPError(429, "too many failed logins; try again later")
+        if not users.use_code(self.cfg.users_file, name, code):
+            self.throttle.failed(name)
+            raise HTTPError(401, "wrong code; wait for the next one", extra={"needsCode": True})
+
+    def two_step(self, auth, action, environ):
+        """Two-step login: start (the current password -> a new key), confirm (a code of that key), stop (both)."""
+        name, body = auth.name, read_json(environ, 4096)
+        if action == "confirm":
+            secret = self.enrolling.pop(name, None)
+            if secret is None or not users.turn_on(self.cfg.users_file, name, secret, body.get("code")):
+                raise HTTPError(422, "the code does not match; start again and enter the code shown then", "input_rejected")
+            self.sessions.drop_account(name)
+            return self._logged_in(name)
+        self._check_password(name, body.get("current"))
+        if action == "start":
+            if users.two_step(self.cfg.users_file, name):
+                raise HTTPError(422, "two-step login is on already", "input_rejected")
+            secret = self.enrolling[name] = base64.b32encode(secrets.token_bytes(20)).decode("ascii")
+            return _json(200, {"secret": secret, "uri": "otpauth://totp/CBOM%%20Profile%%20Check:%s?secret=%s&issuer="
+                                                        "CBOM%%20Profile%%20Check" % (name, secret)})
+        self._check_code(name, body.get("code"))
+        users.turn_off(self.cfg.users_file, name)
+        self.sessions.drop_account(name)
         return self._logged_in(name)
 
     def _check_password(self, name, password):
@@ -679,13 +729,17 @@ class App:
 
     def change_password(self, auth, environ):
         body = read_json(environ, 4096)
+        mark = self.mark(auth.name)
         self._check_password(auth.name, body.get("current"))
         why = users.problem(auth.name, body.get("new"))
         if why:
             raise HTTPError(422, why, "input_rejected")
-        users.set_password(self.cfg.users_file, auth.name, body["new"])
+        self._second_step(auth.name, body)
+        mark = users.set_password(self.cfg.users_file, auth.name, body["new"], since=mark)
+        if mark is None:
+            raise HTTPError(409, "the account was changed at the same time; log in and try again")
         self.sessions.drop_account(auth.name)
-        return self._logged_in(auth.name)
+        return self._logged_in(auth.name, mark)
 
     def accept_invite(self, environ):
         body = read_json(environ, 4096)
@@ -699,11 +753,10 @@ class App:
         self.sessions.drop_account(name)
         return self._logged_in(name)
 
-    def _logged_in(self, name):
+    def _logged_in(self, name, mark=None):
         self.throttle.succeeded(name)
         self.accounts.ensure(name)
-        self.marks[name] = users.mark(self.cfg.users_file, name)
-        token = self.sessions.create(name)
+        token = self.sessions.create(name, mark or self.mark(name))
         return _json(200, {"name": name},
                      [("Set-Cookie", self._cookie(token, self.cfg.session_max_seconds))])
 
@@ -1168,10 +1221,14 @@ def purge(app):
         log.info("ledger: %s removed (past %d days)", month, app.cfg.ledger_retention_days)
 
 
-def _purge_daily(app):
+def _every(seconds, step):
+    """A loop for the background; an error is logged, and the next round runs."""
     def run(stop):
-        while not stop.wait(24 * 3600):
-            purge(app)
+        while not stop.wait(seconds):
+            try:
+                step()
+            except Exception as exc:
+                log.warning("a background step failed (%s)", type(exc).__name__)
     return run
 
 
@@ -1181,7 +1238,10 @@ def http_server(app):
 
 
 def serve(app, ready=None):
-    httpd.serve(app, http_server(app), ready=ready, background=[_purge_daily(app)])
+    httpd.serve(app, http_server(app), ready=ready, background=[
+        _every(24 * 3600, lambda: purge(app)),
+        # An ended session leaves the file within a minute, also when nobody uses the service.
+        _every(60, lambda: app.sessions.expire(app.mark))])
 
 
 def main():
