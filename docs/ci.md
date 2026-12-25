@@ -46,8 +46,8 @@ jobs:
   `evaluate_policy.py` in `report.json`.
 - To see what changed since the last check of a product, name the product once
   on the Check tab and add `product: "its name"`. `previous` in `report.json` is
-  then the history entry of its last evaluated check: how each tool ended and
-  the counts, nothing of the CBOM.
+  then the history entry of its last check: how each tool ended and the counts,
+  nothing of the CBOM. A check that a tool refused does not count as the last one.
 - `report.json` holds the tools' whole output, unchanged. It is not kept by the
   service: keep it in your CI if you want to compare runs.
 - A token can run checks and read your history, account details, products and
