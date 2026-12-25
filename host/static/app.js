@@ -11,6 +11,15 @@ function el(tag, text, cls) {
 
 function byId(id) { return document.getElementById(id); }
 
+// ISO 3166-1 alpha-2; the browser gives the names.
+const COUNTRIES = ("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW " +
+  "BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO " +
+  "FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO " +
+  "JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS " +
+  "MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU " +
+  "RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA " +
+  "UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW").split(" ");
+
 // The result types of a run.
 const RESULT_TEXT = {
   evaluated: "Evaluated",
@@ -328,25 +337,46 @@ function digest(label, value) {
 }
 
 let historyCount = 0;
+const NEWEST = 100;  // lines drawn before "Show all entries"
 
-async function loadHistory() {
-  const r = await api("GET", "/api/history");
+function button(label, cls, action) {
+  const b = el("button", label, cls);
+  b.type = "button";
+  b.addEventListener("click", action);
+  return b;
+}
+
+async function loadHistory(all) {
+  const r = await api("GET", "/api/history/export");
   if (r.status === 401) { show("login"); return; }
   const body = byId("history-table").tBodies[0];
   body.replaceChildren();
   const entries = r.status === 200 ? r.data.entries.slice().reverse() : [];
   historyCount = entries.length;
-  for (const e of entries) {
+  for (const e of all ? entries : entries.slice(0, NEWEST)) {
     const files = el("div");
     files.append(digest("CBOM", e.sha256), digest("Answers", e.answersSha256), digest("Rules", e.toolCommit));
     const tr = cells(["Date (UTC)", "Result", "Files and rules", "Steps"], [e.date, RESULT_TEXT[e.result] || e.result || "",
       files, list(e.steps.map((s) => stepName(s) + ": " + endedText(s) + (countsText(s) ? "; " + countsText(s) : "")))]);
     tr.cells[0].className = "date";
+    if (e.requestId) {
+      const b = button("Delete", "secondary", async () => {
+        const gone = await api("DELETE", "/api/history/" + e.requestId);
+        byId("history-status").textContent = gone.status === 200 ? "Deleted 1 entry."
+          : (gone.data && gone.data.error) || ("HTTP " + gone.status);
+        await loadHistory(all);
+        byId("history-h").focus();
+      });
+      b.setAttribute("aria-label", "Delete the entry of " + e.date + ", CBOM " + e.sha256.slice(0, 12));
+      tr.cells[0].append(el("br"), b);
+    }
     body.append(tr);
   }
   byId("history-table").hidden = entries.length === 0;
   byId("history-empty").hidden = entries.length !== 0;
-  byId("delete-history").disabled = entries.length === 0;
+  byId("delete-history").disabled = byId("save-history").disabled = entries.length === 0;
+  byId("older-history").hidden = all || entries.length <= NEWEST;
+  byId("older-history").textContent = "Show all " + entries.length + " entries";
 }
 
 function closeConfirm() {
@@ -354,6 +384,49 @@ function closeConfirm() {
 }
 
 // ------------------------------------------------------------------- start
+
+// The account as the server has it: what it still needs before a check, its details, its history's days and its tokens.
+let account = {};
+
+async function loadAccount() {
+  const [r, t] = [await api("GET", "/api/account"), await api("GET", "/api/tokens")];
+  if (r.status !== 200) return;
+  account = { ...r.data.account, current: r.data.termsVersion };
+  const f = byId("details-form");
+  for (const [field, key] of [["company", "company"], ["place", "location"], ["country", "country"], ["purpose", "purpose"]]) {
+    f.elements[field].value = account[key] || "";
+  }
+  // Consent counts only with the details: an account without them has not seen this form.
+  const accepted = account.company && account.consentedAt && account.termsVersion === account.current;
+  byId("terms-field").hidden = accepted;
+  f.terms.required = !accepted;
+  f.terms.checked = false;
+  byId("terms-state").hidden = !accepted;
+  byId("terms-state").textContent = accepted ? "Terms version " + account.termsVersion + " accepted on " +
+    account.consentedAt.slice(0, 10) + "." : "";
+
+  const kept = account.retentionDays;
+  byId("keep-days").replaceChildren(...[kept, 180, 90, 30, 7, 1].filter((d, i) => i === 0 || d < kept).map((d) => {
+    const o = el("option", d + (d === kept ? " (now)" : ""));
+    o.value = d;
+    return o;
+  }));
+
+  const tokens = t.status === 200 ? t.data.tokens : [];
+  byId("tokens").hidden = tokens.length === 0;
+  byId("tokens-table").tBodies[0].replaceChildren(...tokens.map((k) => cells(["Label", "Made", "Action"], [k.label, k.created.slice(0, 10),
+    button("Revoke", "secondary", async () => { await api("DELETE", "/api/tokens/" + k.id); await loadAccount(); })])));
+}
+
+function renderReady(a) {
+  const box = byId("not-ready");
+  box.hidden = a.usable;
+  byId("run-form").hidden = !a.usable;
+  if (a.usable) return;
+  const link = el("a", "Open the Account tab");
+  link.href = "#account";
+  box.replaceChildren("You cannot run a check yet: " + a.reason + ". ", link);
+}
 
 // The invite of a link /#invite=<name>.<token>. What follows "#" is never sent to the server by the browser.
 function inviteFromAddress() {
@@ -373,9 +446,10 @@ async function start() {
   const r = await api("GET", "/api/status");
   if (r.status !== 200) { show("login"); byId("login-name").focus(); return; }
   renderStatus(r.data);
+  renderReady(r.data.account);
   show("app");
   showView();
-  await loadHistory();
+  await Promise.all([loadHistory(), loadAccount()]);
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -401,6 +475,64 @@ document.addEventListener("DOMContentLoaded", () => {
     history.replaceState(null, "", "/");
     await start();
     byId("main").focus();
+  });
+
+  const names = new Intl.DisplayNames(["en"], { type: "region" });
+  byId("details-country").append(...[["", "Choose one"], ...COUNTRIES.map((c) => [c, names.of(c)])
+    .sort((a, b) => a[1].localeCompare(b[1], "en"))].map(([value, label]) => {
+    const o = el("option", label);
+    o.value = value;
+    return o;
+  }));
+
+  byId("details-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target.elements;
+    const msg = byId("details-error");
+    byId("details-status").textContent = msg.textContent = "";
+    let r = await api("PATCH", "/api/account", { company: f.company.value, location: f.place.value,
+      country: f.country.value, purpose: f.purpose.value });
+    if (r.status === 200 && f.terms.checked) r = await api("POST", "/api/account/consent", { version: account.current });
+    if (r.status !== 200) { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); return; }
+    const s = await api("GET", "/api/status");
+    await loadAccount();
+    if (s.status !== 200) return;
+    renderReady(s.data.account);
+    byId("details-status").textContent = s.data.account.usable ? "Saved. You can run a check now."
+      : "Saved. You cannot run a check yet: " + s.data.account.reason + ".";
+  });
+
+  byId("keep-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const days = Number(byId("keep-days").value);
+    const r = await api("PATCH", "/api/account", { retentionDays: days });
+    byId("keep-status").textContent = r.status === 200 ? "Entries are now kept for " + days + " days."
+      : (r.data && r.data.error) || ("HTTP " + r.status);
+    if (r.status === 200) await start();
+  });
+
+  byId("close-account").addEventListener("click", () => {
+    byId("close-confirm").hidden = false;
+    byId("close-no").focus();
+  });
+  byId("close-no").addEventListener("click", () => {
+    byId("close-confirm").hidden = true;
+    byId("close-account").focus();
+  });
+  byId("close-yes").addEventListener("click", async () => {
+    const r = await api("DELETE", "/api/account");
+    byId("close-confirm").hidden = true;
+    if (r.status !== 200) return;
+    history.replaceState(null, "", "/");
+    show("login");
+    byId("login-error").textContent = "Your account is closed.";
+    byId("login-name").focus();
+  });
+
+  byId("older-history").addEventListener("click", () => loadHistory(true));
+  byId("save-history").addEventListener("click", async () => {
+    const r = await api("GET", "/api/history/export");
+    if (r.status === 200) download("history.json", JSON.stringify(r.data, null, 1) + "\n");
   });
 
   byId("password-form").addEventListener("submit", async (ev) => {

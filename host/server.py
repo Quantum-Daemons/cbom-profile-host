@@ -46,6 +46,7 @@ import http.cookies
 import json
 import logging
 import os
+import re
 import select
 import secrets
 import shutil
@@ -72,6 +73,7 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 PAGES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
          "/static/app.css": ("app.css", "text/css; charset=utf-8"),
+         "/static/icon.svg": ("icon.svg", "image/svg+xml; charset=utf-8"),
          "/static/theme.js": ("theme.js", "text/javascript; charset=utf-8")}
 SPEC_VERSIONS = ("1.6", "1.7", "2.0")
 CSP = "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -398,9 +400,9 @@ class App:
         if path.startswith("/api/history/"):
             self._require(method, "DELETE", environ)
             raw = path[len("/api/history/"):]
-            if not raw.isdigit():
-                raise HTTPError(400, "a history row index is a number", "input_rejected")
-            if not self.history.delete_one(name, int(raw)):
+            if not re.fullmatch(r"[0-9]{1,9}|r[0-9a-f]{24}", raw):
+                raise HTTPError(400, "a history row is named by its number or its request id", "input_rejected")
+            if not self.history.delete_one(name, int(raw) if raw.isdigit() else raw):
                 raise HTTPError(404, "no such history row", "input_rejected")
             return _json(200, {"deleted": 1})
         if path == "/api/account/password":
@@ -680,6 +682,7 @@ class App:
     def status(self, auth):
         view = self._account_view(auth.name)
         balance = self.accounts.balance(auth.name)
+        usable, why = self.accounts.usable(auth.name)
         out = {
             "name": auth.name,
             "auth": auth.via,
@@ -699,7 +702,7 @@ class App:
             "idempotencyHours": self.cfg.idempotency_hours,
             "account": {"plan": view.get("plan"), "creditsRemaining": view.get("creditsRemaining"),
                         "available": view.get("available"), "termsVersion": view.get("termsVersion"),
-                        "billingEnabled": self.cfg.billing},
+                        "billingEnabled": self.cfg.billing, "usable": usable, "reason": why},
             "billing": {"enabled": self.cfg.billing},
         }
         if self.cfg.billing:

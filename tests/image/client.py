@@ -46,6 +46,7 @@ def main(base, password_file, repo):
         with open(os.path.join(repo, *parts), "rb") as fh:
             return base64.b64encode(fh.read()).decode("ascii")
 
+    details = {"company": "Example", "location": "Tokyo", "country": "JP", "purpose": "testing"}
     scanner = ("submodules", "pkic-cbom", "tests", "fixtures", "scanner")
     status, r = call("GET", "/readyz")
     check("ready", status == 200 and r.get("ready") is True, r)
@@ -54,6 +55,11 @@ def main(base, password_file, repo):
 
     status, s = call("GET", "/api/status")
     landlock = (s.get("sandbox") or {}).get("landlock") or {}
+    status, r = call("POST", "/api/evaluate", {"cbom": b64("tests", "fixtures", "tls-lab-x25519.cdx-1.7.json"), "answers": None})
+    check("no run before the account's details and consent", status == 403 and not s["account"]["usable"], "%s %s" % (status, r.get("error")))
+    call("PATCH", "/api/account", details)
+    status, r = call("POST", "/api/account/consent", {"version": call("GET", "/api/account")[1]["termsVersion"]})
+    check("details and consent are taken", status == 200 and r["account"]["consentedAt"], status)
     check("the sandbox is confined", s.get("sandbox", {}).get("mode") == "confined",
           (s.get("sandbox") or {}).get("detail", "")[:300])
     check("the tools can read the schema",

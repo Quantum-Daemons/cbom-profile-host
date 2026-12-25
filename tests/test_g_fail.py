@@ -377,6 +377,7 @@ class GFailCase(ServerCase):
         records = users.load(self.cfg.users_file)
         records["other"] = users.hash_password(PASSWORD, n=2 ** 10)
         users.save(self.cfg.users_file, records)
+        helpers.sign_up(self.app.accounts, "other")
         return self.login("other")
 
     def _abandoned(self):

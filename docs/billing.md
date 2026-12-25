@@ -139,15 +139,20 @@ python -m host.accounts usage <YYYY-MM>
 `/api/account` reads and changes company/location/country/purpose and
 `retentionDays` (only shorter), records consent (`POST /api/account/consent`
 with the terms version), and `DELETE /api/account` closes it: history,
-products, tokens and login are removed while ledger lines remain. A foreign
+products, tokens and login are removed while ledger lines remain. A new
+account has no country and no consent: until its owner has given the
+organization, place, country and purpose and accepted the current terms (the
+page's Account tab, or `PATCH /api/account` and `POST /api/account/consent`),
+an evaluation is refused with 403, and `/api/status` says why (`usable`,
+`reason`), as does `python -m host.accounts show <name>`. A foreign
 account (country other than `JP`) cannot evaluate until the operator records
 a check against the latest METI Foreign User List with `screen`; a listed
 match, weapons-of-mass-destruction purpose, or a profile change clears the
-record and refuses again. `/api/ledger` lists the account's rows and daily
+record and refuses again; the same details sent again keep it. `/api/ledger` lists the account's rows and daily
 counts; `/api/products` keeps customer-named products, and a run may name
 one with `product`/`productId`; `/api/history` is paged (`page`, `per_page`),
 with `/api/history/daily`, `/api/history/export`, `DELETE /api/history/<n>`
-for one row and `DELETE /api/history` for all. Backup/restore is
+(its number or its request id) for one row and `DELETE /api/history` for all. Backup/restore is
 `python -m host.backup backup <data_dir> <archive.tar.gz>` and
 `restore <archive.tar.gz> <new_dir>` (users, history, accounts, ledger,
 products, idempotency and the product map; restore to a new or empty

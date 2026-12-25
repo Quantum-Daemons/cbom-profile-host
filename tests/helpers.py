@@ -15,7 +15,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
-from host import config, server, tools, users  # noqa: E402
+from host import accounts as accounts_mod, config, server, tools, users  # noqa: E402
 
 FIXTURES = os.path.join(REPO, "tests", "fixtures")
 CBOM_17 = os.path.join(FIXTURES, "tls-lab-x25519.cdx-1.7.json")
@@ -86,6 +86,22 @@ def b64(path_or_bytes):
     return base64.b64encode(raw).decode("ascii")
 
 
+DETAILS = {"company": "Example", "location": "Tokyo", "country": "JP", "purpose": "testing"}
+
+
+def sign_up(accounts, name):
+    """What a person does in the Account tab before the first check."""
+    accounts.ensure(name)
+    accounts.update_profile(name, DETAILS)
+    accounts.consent(name, accounts_mod.TERMS_VERSION)
+
+
+def sign_up_over_http(call, cookie):
+    """The same, as the page does it; call is (method, path, body, cookie) -> (status, ...)."""
+    assert call("PATCH", "/api/account", DETAILS, cookie)[0] == 200
+    assert call("POST", "/api/account/consent", {"version": accounts_mod.TERMS_VERSION}, cookie)[0] == 200
+
+
 class ServerCase(unittest.TestCase):
     """Starts an App on 127.0.0.1 with its own data and temp directories."""
 
@@ -107,6 +123,7 @@ class ServerCase(unittest.TestCase):
         users.save(cfg.users_file, {NAME: users.hash_password(PASSWORD, n=2 ** 12)})
         self.cfg = cfg
         self.app = self.make_app(cfg)
+        sign_up(self.app.accounts, NAME)
         self.httpd = server.http_server(self.app)
         self.port = self.httpd.server_address[1]
         thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)

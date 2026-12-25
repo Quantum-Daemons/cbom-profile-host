@@ -179,6 +179,33 @@ check("the answers input is enabled, and its note links to the format at the pin
       !answers.disabled && answers.note.includes(status.limits.answersBytes / 1024 + " KiB") &&
       answers.link === `https://github.com/pkic/cbom/blob/${status.toolCommit}/docs/methodology/scanner-to-profile.md`,
       JSON.stringify(answers));
+// A new account gives its details and accepts the terms before its first check.
+const fill = (values, terms) => js(`(() => { const f = document.getElementById("details-form"); const v = ${JSON.stringify(values)};
+  for (const k in v) f.elements[k].value = v[k]; f.terms.checked = ${terms}; f.requestSubmit(); })()`);
+const notReady = `!document.getElementById("not-ready").hidden && document.getElementById("run-form").hidden`;
+check("a new account sees why it cannot run a check yet, and no form to run one", await js(notReady + ` && document.getElementById("not-ready").textContent.includes("details are not complete")`),
+      await js(`document.getElementById("not-ready").textContent`));
+await viewport(320);
+await noHorizontalScroll("a new account at 320px");
+await js(`document.querySelector("#not-ready a").click()`);
+check("its link opens the Account tab", await waitFor(`!document.getElementById("view-account").hidden`, 5000));
+const countries = await js(`[...document.getElementById("details-country").options].map((o) => o.value + "=" + o.textContent)`);
+check("the country list has the 249 codes with their names, and none is chosen for the user", countries.length === 250 && countries[0] === "=Choose one" && countries.includes("JP=Japan") &&
+      countries.slice(1).every((c) => !/^(..)=\1$/.test(c)) && await js(`document.getElementById("details-country").value`) === "", countries.length);
+const mine = { company: "Example", place: "Tokyo", country: "JP", purpose: "testing" };
+await fill(mine, false);
+await sleep(300);
+check("the details are not sent without the terms accepted", (await js(`fetch("/api/account").then((r) => r.json())`)).account.company === "");
+await fill(mine, true);
+check("with them, the account can run a check", await waitFor(`document.getElementById("details-status").textContent === "Saved. You can run a check now." && !(${notReady})`, 10000));
+const signed = (await js(`fetch("/api/account").then((r) => r.json())`)).account;
+check("the consent is recorded with its version and time, and the page says so", signed.termsVersion && signed.consentedAt && signed.country === "JP" &&
+      await js(`document.getElementById("terms-field").hidden && document.getElementById("terms-state").textContent.includes("accepted on")`), JSON.stringify([signed.termsVersion, signed.consentedAt]));
+const tokenRow = `document.querySelector("#tokens-table tbody tr")`;
+check("an API token the operator made is listed", await js(`!document.getElementById("tokens").hidden && ${tokenRow}.cells[0].textContent === "build-server"`));
+await js(`${tokenRow}.querySelector("button").click()`);
+check("Revoke removes it, on the page and on the server", await waitFor(`document.getElementById("tokens").hidden`, 5000) && (await js(`fetch("/api/tokens").then((r) => r.json())`)).tokens.length === 0);
+await view("check");
 check("history starts empty", await js(`document.getElementById("history-table").hidden && !document.getElementById("history-empty").hidden && document.getElementById("delete-history").disabled`));
 
 // Every tab at every width in both themes; the tabs stay at the top of a page scrolled to its end.
@@ -385,9 +412,27 @@ for (const name of ["check", "history", "guide", "account"]) {
         trail.map((f) => f.tag + (f.id ? "#" + f.id : "") + (f.visible ? "" : "(NOT VISIBLE)") + (f.under ? "(UNDER THE TABS)" : "")).join(" "));
 }
 
-// 4. Delete the history, with the confirm step.
+// 4. One entry, then all of them, with the confirm step.
 await viewport(375);
 await view("history");
+await js(`URL.createObjectURL = ((make) => (blob) => { window.saved = blob; return make.call(URL, blob); })(URL.createObjectURL)`);
+await js(`document.getElementById("save-history").click()`);
+await waitFor(`window.saved`, 5000);
+const saved = JSON.parse(await js(`window.saved.text()`));
+check("the history downloads as JSON, whole", saved.entries.length === n, saved.entries.length);
+await js(`document.querySelector("#history-table tbody tr button").click()`);
+await waitFor(`document.querySelectorAll("#history-table tbody tr").length === ${n - 1}`, 5000);
+const left = (await js(`fetch("/api/history").then((r) => r.json())`)).entries.map((e) => e.requestId);
+check("Delete on a line removes that entry, the newest, and no other", JSON.stringify(left) === JSON.stringify(saved.entries.slice(0, -1).map((e) => e.requestId)), left.length);
+n -= 1;
+// More entries than are drawn at first: the newest are the ones shown.
+await js(`(async () => { const real = window.fetch; const many = Array.from({ length: 130 }, (_, i) => ({ ...${JSON.stringify(saved.entries[0])}, requestId: "r" + String(i).padStart(24, "0") }));
+  window.fetch = (u, o) => String(u).endsWith("/api/history/export") ? Promise.resolve(new Response(JSON.stringify({ entries: many }))) : real(u, o);
+  await loadHistory(); window.fetch = real; window.many = many; })()`);
+const drawnRows = await js(`({ rows: document.querySelectorAll("#history-table tbody tr").length, more: document.getElementById("older-history").textContent, shown: !document.getElementById("older-history").hidden })`);
+check("of 130 entries the 100 newest are drawn, with a button for the rest", drawnRows.rows === 100 && drawnRows.shown && drawnRows.more === "Show all 130 entries", JSON.stringify(drawnRows));
+await js(`loadHistory()`);
+await waitFor(`document.querySelectorAll("#history-table tbody tr").length === ${n}`, 5000);
 await js(`document.getElementById("delete-history").scrollIntoView(); document.getElementById("delete-history").click()`);
 const confirm = await js(`({ shown: !document.getElementById("delete-confirm").hidden, q: document.getElementById("delete-question").textContent, focus: document.activeElement.id })`);
 check("delete asks first, with the count, and focuses Cancel", confirm.shown && confirm.q.includes(`all ${n} entries`) && confirm.focus === "delete-no", JSON.stringify(confirm));
@@ -418,7 +463,17 @@ await setPassword("a password of a guest", "a password of a guest");
 await waitFor(`!document.getElementById("app").hidden && document.getElementById("who").textContent === "guest"`);
 check("with one password set, the guest is logged in and the link has left the address",
       await js(`document.getElementById("who").textContent === "guest" && location.hash === ""`));
+// An organization outside Japan waits for the operator's check.
 await view("account");
+await fill({ ...mine, country: "DE" }, true);
+check("an account outside Japan is told that the operator checks it first", await waitFor(`document.getElementById("details-status").textContent.includes("Foreign User List")`, 10000) && await js(notReady),
+      await js(`document.getElementById("details-status").textContent`));
+await noHorizontalScroll("an account that waits, at 1280px");
+await fill(mine, false);
+await waitFor(`document.getElementById("details-status").textContent === "Saved. You can run a check now."`, 10000);
+await js(`(() => { document.getElementById("keep-days").value = "30"; document.getElementById("keep-form").requestSubmit(); })()`);
+check("the history's days can be shortened, and only shortened", await waitFor(`document.getElementById("keep-status").textContent === "Entries are now kept for 30 days."`, 10000) &&
+      await waitFor(`[...document.getElementById("keep-days").options].map((o) => o.value).join() === "30,7,1"`, 5000));
 const change = (current, next) => js(`(() => { const f = document.getElementById("password-form"); f.current.value = ${JSON.stringify(current)};
   f.password.value = f.again.value = ${JSON.stringify(next)}; f.requestSubmit(); })()`);
 await change("not the password", "another long password");
@@ -435,6 +490,19 @@ await js(`location.hash = ${JSON.stringify(inviteLink)}`);
 await waitFor(`!document.getElementById("invite").hidden`);
 await setPassword("a password of a guest", "a password of a guest");
 check("the link does not work twice", await waitFor(`document.getElementById("invite-error").textContent.startsWith("this link has been used")`, 10000));
+
+// Closing the account: it asks first, and the login is gone.
+await js(`(() => { history.replaceState(null, "", "/"); document.getElementById("login").hidden = false; })()`);
+await load();
+await js(`(() => { const f = document.getElementById("login-form"); f.name.value = "guest"; f.password.value = "another long password"; f.requestSubmit(); })()`);
+await waitFor(`!document.getElementById("app").hidden`);
+await view("account");
+await js(`document.getElementById("close-account").click()`);
+check("closing asks first and focuses Cancel", await js(`!document.getElementById("close-confirm").hidden && document.activeElement.id === "close-no"`));
+await js(`document.getElementById("close-yes").click()`);
+check("the account is closed and logged out", await waitFor(`!document.getElementById("login").hidden && document.getElementById("login-error").textContent === "Your account is closed."`, 10000));
+await js(`(() => { const f = document.getElementById("login-form"); f.name.value = "guest"; f.password.value = "another long password"; f.requestSubmit(); })()`);
+check("its password no longer works", await waitFor(`document.getElementById("login-error").textContent === "wrong name or password"`, 10000));
 
 // The legal pages, in both themes; they follow the choice made on the page.
 for (const [path, mode] of [["/legal", "dark"], ["/order", "light"], ["/legal", "light"]]) {

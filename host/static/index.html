@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CBOM Profile Check by Quantum Daemons</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/theme.js"></script>
 <script src="/static/app.js" defer></script>
@@ -76,6 +77,7 @@
   <section aria-labelledby="run-h">
     <h2 id="run-h">Check a CBOM</h2>
     <p class="lead">Your files are deleted once they have been read. <a href="#guide">What happens to them</a></p>
+    <p id="not-ready" class="status-line warn" hidden></p>
     <form id="run-form" class="files">
       <div class="field box">
         <label for="cbom-file">CBOM</label>
@@ -130,6 +132,8 @@
       <tbody></tbody>
     </table>
     <div class="actions">
+      <button id="older-history" type="button" class="secondary" hidden>Show all entries</button>
+      <button id="save-history" type="button" class="secondary" disabled>Download history</button>
       <button id="delete-history" type="button" class="danger" disabled>Delete history</button>
     </div>
     <div id="delete-confirm" class="confirm" role="group" aria-labelledby="delete-question" hidden>
@@ -244,6 +248,61 @@
   <section aria-labelledby="account-h">
     <h2 id="account-h">Account</h2>
     <p>Logged in as <strong id="who"></strong></p>
+    <h3 id="details-h">Your details</h3>
+    <p>Needed once, before your first check. An organization outside Japan is first checked by the operator against
+      Japan's Foreign User List; changing the details later means that it is checked again.</p>
+    <form id="details-form" class="stack" aria-labelledby="details-h">
+      <div class="field">
+        <label for="details-company">Organization</label>
+        <p id="company-hint" class="hint">Your own name if you work alone.</p>
+        <input id="details-company" name="company" maxlength="200" autocomplete="organization"
+               aria-describedby="company-hint" required>
+      </div>
+      <div class="field">
+        <label for="details-location">City or address</label>
+        <input id="details-location" name="place" maxlength="300" autocomplete="address-level2" required>
+      </div>
+      <div class="field">
+        <label for="details-country">Country or region</label>
+        <select id="details-country" name="country" autocomplete="country" required></select>
+      </div>
+      <div class="field">
+        <label for="details-purpose">What you use the checks for</label>
+        <textarea id="details-purpose" name="purpose" rows="3" maxlength="500" required></textarea>
+      </div>
+      <p id="terms-field" class="check"><input id="details-terms" name="terms" type="checkbox">
+        <label for="details-terms">I have read and accept the terms of service and the privacy notice</label>
+        <a href="/legal" target="_blank" rel="noopener">Read them in a new tab</a></p>
+      <p id="terms-state" class="hint" hidden></p>
+      <div><button type="submit" class="primary">Save details</button></div>
+    </form>
+    <p id="details-status" role="status"></p>
+    <p id="details-error" class="error" role="alert"></p>
+  </section>
+
+  <section aria-labelledby="keep-h">
+    <h3 id="keep-h">How long your history is kept</h3>
+    <form id="keep-form" class="stack" aria-labelledby="keep-h">
+      <div class="field">
+        <label for="keep-days">Days</label>
+        <p id="keep-hint" class="hint">It can only be made shorter. Older entries are deleted at once.</p>
+        <select id="keep-days" name="days" aria-describedby="keep-hint"></select>
+      </div>
+      <div><button type="submit" class="secondary">Shorten</button></div>
+    </form>
+    <p id="keep-status" role="status"></p>
+  </section>
+
+  <section id="tokens" aria-labelledby="tokens-h" hidden>
+    <h3 id="tokens-h">API tokens</h3>
+    <p class="hint">For uploads from your own CI. The operator makes them; you can revoke them here.</p>
+    <table id="tokens-table">
+      <thead><tr><th scope="col">Label</th><th scope="col">Made</th><th scope="col">Action</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section aria-labelledby="password-h">
     <h3 id="password-h">Change your password</h3>
     <form id="password-form" class="stack" aria-labelledby="password-h">
       <input type="text" name="username" autocomplete="username" hidden>
@@ -262,10 +321,23 @@
         <label for="password-again">The new password again</label>
         <input id="password-again" name="again" type="password" autocomplete="new-password" required>
       </div>
-      <div><button type="submit" class="primary">Change password</button></div>
+      <div><button type="submit" class="secondary">Change password</button></div>
     </form>
     <p id="password-status" role="status"></p>
     <p id="password-error" class="error" role="alert"></p>
+  </section>
+
+  <section aria-labelledby="close-h">
+    <h3 id="close-h">Close your account</h3>
+    <p>Your login, history and API tokens are deleted. The billing record stays; it holds no file, SHA-256 or finding.</p>
+    <div class="actions"><button id="close-account" type="button" class="danger">Close account</button></div>
+    <div id="close-confirm" class="confirm" role="group" aria-labelledby="close-question" hidden>
+      <p id="close-question">Close your account now? This cannot be undone.</p>
+      <div class="actions">
+        <button id="close-yes" type="button" class="danger">Close account</button>
+        <button id="close-no" type="button" class="secondary">Cancel</button>
+      </div>
+    </div>
   </section>
 </div>
 </div>
