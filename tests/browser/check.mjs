@@ -212,7 +212,8 @@ const made = await js(`(async () => { const t = document.getElementById("token-v
   return [(await fetch("/api/status", { headers: h })).status, (await fetch("/api/tokens", { method: "POST", headers: h, body: JSON.stringify({ label: "x" }) })).status,
           JSON.stringify(await (await fetch("/api/tokens")).json()).includes(t)]; })()`);
 check("it reads the status, cannot make another, and the list does not hold it", JSON.stringify(made) === "[200,403,false]", JSON.stringify(made));
-for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the Account tab with a new token at ${w}px`); await shot(`02-token-${w}`); }
+await js(`document.getElementById("ci-example").open = true`);
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the Account tab with a new token and the CI example at ${w}px`); await shot(`02-token-${w}`); }
 await viewport(1280);
 await js(`${tokenRow}.querySelector("button").click()`);
 await waitFor(`document.getElementById("tokens-table").hidden`, 5000);

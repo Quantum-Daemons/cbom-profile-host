@@ -1,5 +1,6 @@
 """docs/ci.md's example, run as written against the service: only its address is another."""
 
+import html
 import os
 import re
 import shutil
@@ -10,8 +11,8 @@ import textwrap
 import helpers
 from helpers import NAME, SCANNER_FIXTURES, ServerCase
 
-SCRIPT = textwrap.dedent(re.search(r"        run: \|\n((?: {10}.*\n)+)", helpers.read_text(
-    os.path.join(helpers.REPO, "docs", "ci.md"))).group(1))
+EXAMPLE = re.search(r"```yaml\n(.*?)```", helpers.read_text(os.path.join(helpers.REPO, "docs", "ci.md")), re.S).group(1)
+SCRIPT = textwrap.dedent(re.search(r"        run: \|\n((?: {10}.*\n)+)", EXAMPLE).group(1))
 PUBLIC = "https://cbom-profile.daemons.jp"
 
 
@@ -27,6 +28,11 @@ class CiExampleTests(ServerCase):
             return subprocess.run(["bash", "-e", "-c", SCRIPT.replace(PUBLIC, "http://127.0.0.1:%d" % self.port)], cwd=work, text=True,
                                   capture_output=True, timeout=60, env={"PATH": os.environ["PATH"], "HOME": work,
                                   "CBOM_PROFILE_TOKEN": token, "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": answers[:12]})
+
+    def test_the_page_shows_the_same_job(self):
+        page = self.request("GET", "/")[2].decode()
+        shown = re.search(r'<details id="ci-example">.*?<pre tabindex="0">(.*?)</pre>', page, re.S).group(1)
+        self.assertEqual(html.unescape(shown), EXAMPLE)
 
     def test_the_job_passes_when_the_cbom_conforms_and_fails_when_it_does_not_or_is_refused(self):
         token = self.app.accounts.add_token(NAME, "ci")[0]
