@@ -5,7 +5,7 @@ not legal advice; the privacy notice is pending review by a professional
 before paid service opens.
 """
 
-TERMS_VERSION = "2026-12-24"
+TERMS_VERSION = "2026-12-25"
 
 
 def legal_html():
