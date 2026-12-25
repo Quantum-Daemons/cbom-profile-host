@@ -396,8 +396,7 @@ async function loadAccount() {
   for (const [field, key] of [["company", "company"], ["place", "location"], ["country", "country"], ["purpose", "purpose"]]) {
     f.elements[field].value = account[key] || "";
   }
-  // Consent counts only with the details: an account without them has not seen this form.
-  const accepted = account.company && account.consentedAt && account.termsVersion === account.current;
+  const accepted = account.consentedAt && account.termsVersion === account.current;
   byId("terms-field").hidden = accepted;
   f.terms.required = !accepted;
   f.terms.checked = false;
