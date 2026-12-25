@@ -77,18 +77,15 @@ class PipelineTests(ServerCase):
         self.assertEqual(data["sha256"], hashlib.sha256(helpers.read_bytes(CBOM_17)).hexdigest())
         self.assertEqual(data["date"], today)
         self.assertEqual([s["tool"] for s in data["steps"]],
-                         ["cdx17_to_20.py", "validate_cbom.py", "validate_cbom.py",
-                          "evaluate_policy.py"])
-        convert, text, report, policy = data["steps"]
-        self.assertEqual(convert["args"], ["cbom.json", "cbom-2.0.json"])
-        self.assertEqual(convert["exit"], 0)
-        self.assertEqual(json.loads(convert["outputFile"]["text"])["specVersion"], "2.0")
-        self.assertEqual(text["args"], ["cbom-2.0.json", "profile-interface-disclosure.rules.json",
+                         ["validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"])
+        text, report, policy = data["steps"]
+        self.assertEqual(text["args"], ["cbom.json", "profile-interface-disclosure.rules.json",
                                         "--as-of", today])
         self.assertIn("Interface Disclosure Baseline", text["stdout"])
+        self.assertIn("CycloneDX 1.7 accepted", text["stdout"])
         self.assertEqual(json.loads(report["stdout"])["profile"], "pkic.example.interface-disclosure")
         self.assertEqual(policy["args"], ["policies/policy-algorithm-transition.policy.json",
-                                          "cbom-2.0.json", "--date", today])
+                                          "cbom.json", "--date", today])
         self.assertEqual(json.loads(policy["stdout"])["resultFormat"], "pkic.cbom.policy-result")
         self.check_verbatim(data, CBOM_17)
 
@@ -101,7 +98,7 @@ class PipelineTests(ServerCase):
 
     def test_the_history_counts_come_from_the_tools_own_output(self):
         data = self.run_cbom(CBOM_17)
-        report = json.loads(data["steps"][2]["stdout"])
+        report = json.loads(data["steps"][1]["stdout"])
         rows = report["report"]["product"] + report["report"]["references"]
         for i in report["report"]["interfaces"]:
             rows += i["rows"]
@@ -109,10 +106,10 @@ class PipelineTests(ServerCase):
                 for lvl in ("MUST", "SHOULD", "MAY")}
         steps = data["history"]["steps"]
         self.assertEqual([s["tool"] for s in steps],
-                         ["cdx17_to_20.py", "validate_cbom.py", "evaluate_policy.py"])
-        self.assertEqual(steps[1], {"tool": "validate_cbom.py", "exit": data["steps"][2]["exit"],
+                         ["validate_cbom.py", "evaluate_policy.py"])
+        self.assertEqual(steps[0], {"tool": "validate_cbom.py", "exit": data["steps"][1]["exit"],
                                     "failedRows": want})
-        self.assertEqual(steps[2]["summary"], json.loads(data["steps"][3]["stdout"])["summary"])
+        self.assertEqual(steps[1]["summary"], json.loads(data["steps"][2]["stdout"])["summary"])
 
     def test_the_temp_dir_is_gone_after_a_run(self):
         seen = []

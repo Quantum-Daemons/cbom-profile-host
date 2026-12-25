@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CBOM Profile Check by Quantum Daemons</title>
-<meta name="description" content="Read your own CycloneDX CBOM against the PKI Consortium's published CBOM profiles, with the working group's open-source tools. A free beta, by invitation.">
+<meta name="description" content="Read your own CycloneDX CBOM against the PKI Consortium working group's example profile for cryptographic interfaces, with the group's open-source tools. A free beta, by invitation.">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/theme.js"></script>
@@ -35,8 +35,12 @@
 <main id="main" tabindex="-1">
 <section id="login" aria-labelledby="login-h" hidden>
   <h2 id="login-h">Log in</h2>
-  <p class="lead">Read your own CBOM against the PKI Consortium's published CBOM profiles, with the working group's
-    open-source tools, and get their report as it is. A free beta, by invitation.</p>
+  <p class="lead">Read your own CBOM against the Interface Disclosure Baseline, an example profile of the PKI
+    Consortium's CBOM working group, with the group's open-source tools, and get their report as it is. A free beta, by
+    invitation.</p>
+  <p>You upload the CBOM here, and it is deleted after the run. If it must not leave your computer, use the group's own
+    <a href="https://pkic.github.io/cbom/checker/">checker page</a>: it needs no account and runs the same validator
+    in your browser.</p>
   <form id="login-form" class="stack">
     <div class="field">
       <label for="login-name">Name</label>
@@ -199,7 +203,7 @@
               <li>
                 <div class="box">
                   <h4>Prepare</h4>
-                  <p>With an answers file, your answers are added. Without one, a 1.6 or 1.7 CBOM is converted to 2.0.</p>
+                  <p>With an answers file, your answers are added. Without one, the CBOM is read as it is.</p>
                 </div>
               </li>
               <li>
@@ -254,7 +258,8 @@
         the CBOM not conform.</dd>
       <dt>Conforms</dt><dd>The CBOM states everything the profile requires. It does not say that the statements are
         true or that the product is secure.</dd>
-      <dt>Not assessed</dt><dd>The CBOM declares no interfaces, so there was nothing to assess.</dd>
+      <dt>No interface is declared</dt><dd>The profile requires at least one, so the CBOM does not conform, and there was
+        nothing to assess about any. The run is not counted.</dd>
     </dl>
     <h3>Evaluating the algorithm policy</h3>
     <p>Unless you send your own, the policy is an example by the working group. It applies the schedule of NIST IR 8547

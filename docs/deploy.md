@@ -42,9 +42,12 @@ directory as `cbom.json`, `answers.json` and `policy.json`.
 
 | Upload | Steps, in order |
 |---|---|
-| a 2.0 CBOM | `validate_cbom.py` (text, then `--json`), `evaluate_policy.py` |
-| a 1.x CBOM | `cdx17_to_20.py`, then the same on `cbom-2.0.json` |
+| a CBOM | `validate_cbom.py` (text, then `--json`), `evaluate_policy.py`, on the file as uploaded, 1.x included |
 | a CBOM and an answers file | `scanner_to_profile.py cbom.json answers.json cbom-profile.json --profile profile-interface-disclosure.rules.json`, then the same on `cbom-profile.json` |
+
+A 1.x CBOM is not converted to 2.0 first: the validator reads 1.6 and 1.7 itself (pkic/cbom's
+`versioning-and-legacy-cboms.md`), as on the working group's own checker page, and a conversion could give another
+verdict than theirs (a certificate's own key read as authentication, a protocol of type `other` without its name).
 
 With answers, the CBOM goes to `scanner_to_profile.py` as it was uploaded,
 1.x included. The converter converts 1.x itself (with `cdx17_to_20.py`'s
@@ -54,7 +57,7 @@ drops; it can take a 1.x document without a subject, which
 output points to the uploaded document by BOM-Link and SHA-256 (when the
 upload has a serial number and version).
 
-The run stops after `cdx17_to_20.py` if it does not exit 0, after
+The run stops after
 `scanner_to_profile.py` if it exits neither 0 nor 1 (its status is otherwise
 the validator's: conforms, does not conform), and after any step that does
 not end with one of its tool's documented statuses: such a run is not an
@@ -76,7 +79,7 @@ admitted, a `requestId` (also in `X-Request-Id`):
 |---|---|---|
 | 200 | `evaluated` | every step ended with one of its tool's documented statuses: the validator's 0 conforms, 1 does not conform, 4 refused; the evaluator's 0; the converters' 0 (and the scanner's 1 and 4, the validator's); also carries `charge` and `balance` when `CBOM_HOST_BILLING=1` |
 | 422 | `input_rejected` | `scanner_to_profile.py` exited 2 with stderr starting `INPUT: `: `error` is that stderr, unchanged, and no other tool ran |
-| 200 | `input_rejected` | `cdx17_to_20.py` exited 1 (a 1.x document without `metadata.component`): `error` is that stderr; or the validator's `--json` report lists no interfaces: the answer is marked `unassessable` with assessment "not assessed: the CBOM declares no interfaces; an empty summary is not a finding" and is not charged |
+| 200 | `input_rejected` | the validator's `--json` report lists no interfaces: the answer is marked `unassessable`, its `assessment` says that the CBOM declares no interface, which the profile requires, and it is not charged |
 | 200 | `tool_error` | a tool ended with an uncaught exception (other than `MemoryError`), an exit status it does not document (such as the validator's 3, a profile error), or a signal other than the limits' |
 | 200 | `limit` | the step timeout (`limit`: `step-timeout`), the CPU time (`cpu`), memory (`memory`: `MemoryError` under the 2 GiB address space limit), file size (`file-size`) limit, or a SIGKILL from outside, most likely for memory (`killed`) |
 | 200 | `infra_failure` | the sandbox could not start the tool, or a tool ran out of space in its run directory; `503` with `Retry-After` when the service was stopping, storage is full, or the run's record could not be written |

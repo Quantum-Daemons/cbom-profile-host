@@ -146,7 +146,7 @@ class GFailCase(ServerCase):
         # 14: shape wrong -> 422
         case(14, lambda: self._shape())
         # 15: 1.6 without subject (converter refusal) -> 200 input_rejected
-        case(15, lambda: self._convert_refusal())
+        case(15, lambda: self._no_interface())
         # 16: scanner refuses answers -> 422 input_rejected
         case(16, lambda: self._scanner_refusal())
         # 17: step timeout -> 200 limit, history timedOut
@@ -291,16 +291,15 @@ class GFailCase(ServerCase):
             self.assertEqual((status, data["result"]), (422, "input_rejected"), data)
             self.assertIn(phrase, data["error"])
 
-    def _convert_refusal(self):
+    def _no_interface(self):
         before = self.state()
-        step = {"tool": "cdx17_to_20.py", "args": ["cbom.json", "cbom-2.0.json"], "exit": 1,
-                "stdout": "", "stderr": "names no subject; add metadata.component",
-                "timedOut": False, "truncated": False}
-        with mock.patch.object(tools, "run_pipeline", return_value=[step]):
+        report = {"tool": "validate_cbom.py", "args": ["cbom.json", "--json"], "exit": 1,
+                  "stdout": json.dumps({"report": {"product": [], "interfaces": []}}), "stderr": "",
+                  "timedOut": False, "truncated": False}
+        with mock.patch.object(tools, "run_pipeline", return_value=[report]):
             status, _, data = self.post({"cbom": b64(_doc(description="conv")), "answers": None})
-        self.assertEqual((status, data["result"]), (200, "input_rejected"), data)
-        self.assertIn("names no subject", data["error"])
-        self.assertEqual((data["tool"], data["exit"]), ("cdx17_to_20.py", 1))
+        self.assertEqual((status, data["result"], data["unassessable"]), (200, "input_rejected", True), data)
+        self.assertIn("declares no interface", data["assessment"])
         self.assertEqual(self.state()["credits"], before["credits"])
         last = self.app.ledger.list(NAME)[-1]
         self.assertEqual((last["result"], last["charge"]), ("input_rejected", None))

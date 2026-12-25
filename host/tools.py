@@ -25,9 +25,8 @@ write on that pipe, so text in a CBOM cannot make a run look failed.
 Outputs are returned as the tools printed them. The only things read out of
 them are the exit status, the counts kept in the history, whether
 scanner_to_profile.py refused its input (its stderr starts with "INPUT: ")
-or could not write its output for lack of space, and whether cdx17_to_20.py
-refused a 1.x document without a subject (its documented exit 1). From
-these, classify() gives each run a result type (RESULTS).
+or could not write its output for lack of space. From these, classify()
+gives each run a result type (RESULTS).
 """
 
 import errno
@@ -43,7 +42,7 @@ import threading
 
 from . import confine
 
-CONVERT = "cdx17_to_20.py"
+CONVERT = "cdx17_to_20.py"          # a module of SCANNER, for a 1.x upload with answers
 SCANNER = "scanner_to_profile.py"
 VALIDATE = "validate_cbom.py"
 EVALUATE = "evaluate_policy.py"
@@ -61,23 +60,20 @@ SCHEMA_FILES = ("cyclonedx-2.0-bundled.schema.json", "cryptography-defs.schema.j
 # Its exit status for a refused input; its stderr then starts with this.
 SCANNER_REFUSED = 2
 INPUT_PREFIX = "INPUT: "
-# cdx17_to_20.py's exit status for a 1.x document without metadata.component.
-CONVERT_NO_SUBJECT = 1
 
 # The exit statuses each tool documents as its answer about the document: a
-# verdict, or, for the converters, a refusal. Anything else, an uncaught
+# verdict, or, for the converter, a refusal. Anything else, an uncaught
 # exception, a signal or the step timeout is not an evaluation.
 VERDICTS = {
-    CONVERT: {0},                     # converted
     SCANNER: {0, 1, 4},               # the validator's: conforms, does not, refused
     VALIDATE: {0, 1, 4},              # conforms, does not conform, refused
     EVALUATE: {0},                    # evaluated
 }
-REFUSALS = {CONVERT: {CONVERT_NO_SUBJECT}, SCANNER: {SCANNER_REFUSED}}
+REFUSALS = {SCANNER: {SCANNER_REFUSED}}
 
 # The result type of a run that reached the tools.
 EVALUATED = "evaluated"            # every step ended with one of its tool's verdicts
-INPUT_REJECTED = "input_rejected"    # a converter refused the input, as it documents
+INPUT_REJECTED = "input_rejected"    # the converter refused the input, as it documents
 TOOL_ERROR = "tool_error"          # a tool ended with an uncaught exception, an
                                    # undocumented exit status or a signal
 LIMIT = "limit"                    # the step timeout, or the CPU, memory or file
@@ -783,16 +779,17 @@ def _no_space(exc):
     return isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT)
 
 
-def run_pipeline(toolset, sandbox, cbom_bytes, spec_version, answers_bytes, date,
+def run_pipeline(toolset, sandbox, cbom_bytes, answers_bytes, date,
                  timeout, tmp_root=None, policy_bytes=None):
     """Run the tools on one upload and return their steps, in order.
 
-    Without answers, a 1.x CBOM is converted with cdx17_to_20.py, and the
-    validator and the policy evaluator read the 2.0 document. With answers,
+    Without answers, the validator and the policy evaluator read the CBOM as
+    uploaded, 1.x included, as the working group's own checker page does: a
+    conversion to 2.0 first could give another verdict than theirs. With answers,
     scanner_to_profile.py reads the CBOM as uploaded (it converts 1.x itself,
     and its output points to the uploaded document by SHA-256) and the
     answers, and the validator and the evaluator read the document it writes.
-    The run stops after cdx17_to_20.py if it does not exit 0, after
+    The run stops after
     scanner_to_profile.py if it exits neither 0 nor 1, and after any step
     that does not end with one of its tool's documented statuses (an
     uncaught exception, a signal, the step timeout): such a run is not an
@@ -847,11 +844,6 @@ def run_pipeline(toolset, sandbox, cbom_bytes, spec_version, answers_bytes, date
             if not ok or steps[-1]["exit"] not in (0, 1):
                 return steps
             doc = "cbom-profile.json"
-        elif spec_version.startswith("1."):
-            ok = step(CONVERT, ["cbom.json", "cbom-2.0.json"], "cbom-2.0.json")
-            if not ok or steps[-1]["exit"] != 0:
-                return steps
-            doc = "cbom-2.0.json"
 
         for tool, args in ((VALIDATE, [doc, profile, "--as-of", date]),
                            (VALIDATE, [doc, profile, "--as-of", date, "--json"]),
@@ -913,18 +905,16 @@ def step_outcome(step):
         return TOOL_ERROR, "it ended with an uncaught %s (exit %d)" % (exception, code)
     stderr = step.get("stderr") or ""
     if code in REFUSALS.get(tool, ()):
-        if tool == SCANNER:
-            # Its exit 2 is a refused input (stderr starts "INPUT: "), or an
-            # output it could not write or check, or an error it caught.
-            if stderr.startswith(INPUT_PREFIX):
-                return "refused", "it refused the input"
-            if stderr.startswith("cannot write output:") and (
-                    "[Errno %d]" % errno.ENOSPC in stderr or "[Errno %d]" % errno.EDQUOT in stderr):
-                return INFRA_FAILURE, "it ran out of space in its run directory"
-            if _last_line(stderr) == "MemoryError":
-                return LIMIT, "memory"
-            return TOOL_ERROR, "it exited %d without refusing the input" % code
-        return "refused", "it refused the input"
+        # Its exit 2 is a refused input (stderr starts "INPUT: "), or an
+        # output it could not write or check, or an error it caught.
+        if stderr.startswith(INPUT_PREFIX):
+            return "refused", "it refused the input"
+        if stderr.startswith("cannot write output:") and (
+                "[Errno %d]" % errno.ENOSPC in stderr or "[Errno %d]" % errno.EDQUOT in stderr):
+            return INFRA_FAILURE, "it ran out of space in its run directory"
+        if _last_line(stderr) == "MemoryError":
+            return LIMIT, "memory"
+        return TOOL_ERROR, "it exited %d without refusing the input" % code
     if code in VERDICTS.get(tool, ()):
         return "verdict", ""
     return TOOL_ERROR, "it exited %d, which is not one of its documented statuses" % code

@@ -32,6 +32,7 @@ const RESULT_TEXT = {
 // Each tool in plain words, and what its documented exit statuses mean.
 const VERDICT = { 0: "conforms", 1: "does not conform", 3: "profile error", 4: "refused, not assessed" };
 const STEPS = {
+  // only in older history entries: a 1.x CBOM is now read as it is
   "cdx17_to_20.py": { name: "Convert to CycloneDX 2.0", ended: { 0: "converted", 1: "refused: the CBOM names no subject" } },
   "scanner_to_profile.py": { name: "Add your answers", ended: { 0: "added; the result conforms", 1: "added; the result does not conform",
     2: "refused the input", 3: VERDICT[3], 4: VERDICT[4] } },
@@ -315,6 +316,14 @@ function renderChanges(r) {
   byId("changes-table").tBodies[0].replaceChildren(...rows.map((row) => cells(["What", "Last time", "Now"], row)));
 }
 
+// Of a run or its history entry. An input that is refused never reaches the profile check.
+function resultText(r) {
+  if (r.result === "input_rejected" && (r.steps || []).some((s) => s.tool === "validate_cbom.py")) {
+    return "No interface is declared (not counted)";
+  }
+  return RESULT_TEXT[r.result] || r.result || "";
+}
+
 // The id of the product with this name, made when there is none; null without a name.
 async function productId(name) {
   if (!name) return null;
@@ -332,9 +341,10 @@ function renderSteps(r) {
   const warn = byId("report-warning");
   warn.hidden = !r.unassessable;
   warn.textContent = r.unassessable
-    ? (r.assessment || "Not assessed: the CBOM declares no interfaces; an empty summary is not a finding.")
+    ? "The CBOM declares no interface, which the profile requires (a MUST). So nothing about an interface was assessed. " +
+      "An answers file can name the interfaces: start one from the CBOM."
     : "";
-  kv(head, "Result", RESULT_TEXT[r.result] || r.result);
+  kv(head, "Result", resultText(r));
   kv(head, "Date (UTC)", r.date);
   kv(head, "SHA-256 of the CBOM", el("span", r.sha256, "mono"));
   if (r.answersSha256) kv(head, "SHA-256 of the answers file", el("span", r.answersSha256, "mono"));
@@ -426,7 +436,7 @@ async function loadHistory(all) {
     const product = products.find((p) => p.id === e.productId);
     if (product) files.prepend(el("div", "Product: " + product.name));
     if (earlier(e)) files.append(el("strong", "Earlier rules"));
-    const tr = cells(["Date (UTC)", "Result", "Files and rules", "Steps"], [e.date, RESULT_TEXT[e.result] || e.result || "",
+    const tr = cells(["Date (UTC)", "Result", "Files and rules", "Steps"], [e.date, resultText(e),
       files, list(e.steps.map((s) => stepName(s) + ": " + endedText(s) + (countsText(s) ? "; " + countsText(s) : "")))]);
     tr.cells[0].className = "date";
     if (e.requestId) {
@@ -737,7 +747,7 @@ document.addEventListener("DOMContentLoaded", () => {
       } else if (r.status === 200) {
         renderSteps(r.data);
         status.textContent = (r.data.result === "evaluated"
-          ? "Done." : RESULT_TEXT[r.data.result] + ".") + " The report is below.";
+          ? "Done." : resultText(r.data) + ".") + " The report is below.";
         await loadProducts();
         await loadHistory();
         byId("report-h").focus();
