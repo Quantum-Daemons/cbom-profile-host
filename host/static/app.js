@@ -89,13 +89,14 @@ function kv(dl, key, value) {
 // What only the producer knows is left "", which scanner_to_profile.py refuses, so a blank is never read as an answer.
 function answersSkeleton(cbom, now) {
   const crypto = [];
+  const inventory = (cbom.inventories || [])[0];        // where CycloneDX 2.0 keeps the subject and the components
   (function walk(items) {
     for (const c of Array.isArray(items) ? items : []) {
       if (!c || typeof c !== "object") continue;
       if (c.type === "cryptographic-asset") crypto.push(c);
       walk(c.components);
     }
-  })(cbom.components);
+  })((inventory || cbom).components);
   const kind = (c) => (c.cryptoProperties || {}).assetType;
   const named = (c) => c["bom-ref"] ? { "bom-ref": c["bom-ref"] } : c.name;
   const blank = { interfaceType: "", endpointRoles: { client: "", server: "" }, uses: [] };
@@ -108,16 +109,26 @@ function answersSkeleton(cbom, now) {
   const answers = {
     $comment: "Fill in every \"\" and delete what does not apply. interfaceType: management, service, interconnect, " +
       "peer or storage. lifecycleStage: intended, implemented, configured or observed. coverage: all, all-external or " +
-      "partial. uses: which algorithms the interface uses; it starts with those its cipher suites name in the CBOM. All of them: " +
+      "partial. subject.type: product, deployment, service or system. subject.identifier: a package URL (pkg:...) for a " +
+      "product, a tag URI (tag:...) for the others. absent: only if no interface is for management; the value says why: " +
+      "no-configuration-surface, configured-out-of-band, not-applicable-to-subject or not-reached. uses: which algorithms " +
+      "the interface uses; it starts with those its cipher suites name in the CBOM. All of them: " +
       JSON.stringify(crypto.filter((c) => kind(c) === "algorithm").map(named)),
     producer: { name: "", timestamp: now },
     lifecycleStage: "",
     coverage: "",
+    absent: { "management-interface": "" },
     interfaces: protocols.length
       ? protocols.map((c, i) => ({ "bom-ref": "interface-" + (i + 1), name: c.name, scannerElement: named(c), ...blank, uses: suiteUses(c) }))
       : [{ "bom-ref": "interface-1", name: "", ...blank }],
   };
-  if (!((cbom.metadata || {}).component || {}).name) answers.subject = { type: "product", componentType: "application", name: "" };
+  // The profile reads the subject's type and identifier from fields of its own and the purl, not from "type" and "name".
+  const about = (inventory ? inventory.subject : (cbom.metadata || {}).component) || {};
+  const says = (name) => list(about.properties).some((p) => (p || {}).name === "pkic:profile:" + name);
+  const subject = about.name ? {} : { componentType: "application", name: "" };
+  if (!says("subjectType")) subject.type = "";
+  if (!about.purl && !list(about.identifiers).length && !says("subjectIdentifier")) subject.identifier = "";
+  if (Object.keys(subject).length) answers.subject = subject;
   return answers;
 }
 
@@ -409,7 +420,7 @@ function renderSteps(r) {
 function countsText(step) {
   const pairs = (o) => Object.entries(o).map(([k, v]) => k + " " + v).join(", ");
   if (step.failedRows) return "not met: " + pairs(step.failedRows);
-  if (step.summary) return pairs(step.summary) || "no algorithm to evaluate";
+  if (step.summary) return pairs(step.summary) || "nothing: no interface names an algorithm that it uses";
   return "";
 }
 
