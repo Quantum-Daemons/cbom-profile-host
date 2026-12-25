@@ -636,10 +636,13 @@ class App:
             found = self.accounts.token_account(value.strip())
             return Auth(found[0], "token", found[1]) if found else None
         name, mark = self.sessions.find(self._token(environ)) or (None, None)
-        if name and mark != users.mark(self.cfg.users_file, name):
+        if name and mark != self.mark(name):
             self.sessions.drop_account(name)    # the operator removed the account, or its password changed
             return None
         return Auth(name, "session") if name else None
+
+    def mark(self, name):
+        return users.mark(self.cfg.users_file, name)
 
     def _cookie(self, value, max_age):
         parts = ["%s=%s" % (self.cookie, value), "Path=/", "HttpOnly", "SameSite=Strict",
@@ -663,15 +666,22 @@ class App:
         if not (isinstance(name, str) and isinstance(password, str)
                 and users.NAME_RE.match(name)):
             raise HTTPError(401, "wrong name or password")
+        mark = self.mark(name)
         self._check_password(name, password)
+        self._second_step(name, body)
+        return self._logged_in(name, mark)
+
+    def _second_step(self, name, body):
+        """Nothing without two-step login; with it, body's code. For each request that ends in a new session."""
         if users.two_step(self.cfg.users_file, name):
             if body.get("code") is None:
                 raise HTTPError(401, "enter the code from your authenticator app", extra={"needsCode": True})
             self._check_code(name, body["code"])
-        return self._logged_in(name)
 
     def _check_code(self, name, code):
         """After the password. A wrong code counts as a failed login, so six digits cannot be tried at will."""
+        # shortcut: the count is in memory, so a restart of the service gives five more tries; keep it in a file when
+        # restarts can be caused from outside.
         if not self.throttle.allowed(name):
             raise HTTPError(429, "too many failed logins; try again later")
         if not users.use_code(self.cfg.users_file, name, code):
@@ -696,7 +706,8 @@ class App:
                                                         "CBOM%%20Profile%%20Check" % (name, secret)})
         self._check_code(name, body.get("code"))
         users.turn_off(self.cfg.users_file, name)
-        return _json(200, {"twoStep": False})
+        self.sessions.drop_account(name)
+        return self._logged_in(name)
 
     def _check_password(self, name, password):
         if not (isinstance(password, str) and 0 < len(password) <= users.MAX_PASSWORD):
@@ -722,6 +733,7 @@ class App:
         why = users.problem(auth.name, body.get("new"))
         if why:
             raise HTTPError(422, why, "input_rejected")
+        self._second_step(auth.name, body)
         users.set_password(self.cfg.users_file, auth.name, body["new"])
         self.sessions.drop_account(auth.name)
         return self._logged_in(auth.name)
@@ -738,10 +750,10 @@ class App:
         self.sessions.drop_account(name)
         return self._logged_in(name)
 
-    def _logged_in(self, name):
+    def _logged_in(self, name, mark=None):
         self.throttle.succeeded(name)
         self.accounts.ensure(name)
-        token = self.sessions.create(name, users.mark(self.cfg.users_file, name))
+        token = self.sessions.create(name, mark or self.mark(name))
         return _json(200, {"name": name},
                      [("Set-Cookie", self._cookie(token, self.cfg.session_max_seconds))])
 
@@ -1198,7 +1210,7 @@ def build(cfg=None):
 
 
 def purge(app):
-    app.sessions.expire()
+    app.sessions.expire(app.mark)
     removed = app.history.purge()
     if removed:
         log.info("history: %d entries past %d days removed", removed, app.cfg.retention_days)
@@ -1218,7 +1230,7 @@ def _expire_sessions(app):
     """An ended session leaves the file within a minute, also when nobody uses the service."""
     def run(stop):
         while not stop.wait(60):
-            app.sessions.expire()
+            app.sessions.expire(app.mark)
     return run
 
 

@@ -391,6 +391,13 @@ the target, refuses a non-empty target, and prints what it restored; restore
 into a new or empty volume, not over the live data directory. A restore test
 is in `tests/test_stage.py` (`BackupTests`).
 
+## Going back to an earlier image
+
+An image from before two-step login (made before 25 December 2026) reads the
+same users file but does not ask for the code, and a password change there
+removes the app's key. Before going back to one, see in the Accounts list of
+the operator's page who has two-step login on, and tell them.
+
 ## Checking an image
 
 ```sh

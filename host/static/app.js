@@ -493,6 +493,8 @@ async function loadAccount() {
   const twoStep = r.data.twoStep;
   byId("two-step-state").textContent = twoStep ? "On: a login needs a code from your authenticator app." : "Off.";
   byId("two-step-start").hidden = twoStep;
+  byId("password-code-field").hidden = !twoStep;
+  byId("password-code").required = twoStep;
   byId("two-step-confirm").hidden = true;
   byId("two-step-stop").hidden = !twoStep;
 
@@ -675,7 +677,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const msg = byId("password-error");
     byId("password-status").textContent = msg.textContent = "";
     if (f.password.value !== f.again.value) { msg.textContent = "The two passwords differ."; return; }
-    const r = await api("POST", "/api/account/password", { current: f.current.value, new: f.password.value });
+    const r = await api("POST", "/api/account/password", { current: f.current.value, new: f.password.value, ...(f.code.required && { code: f.code.value }) });
     if (r.status !== 200) { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); return; }
     f.reset();
     byId("password-status").textContent = "Changed. Your other sessions have ended.";

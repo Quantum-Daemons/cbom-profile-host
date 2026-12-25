@@ -30,6 +30,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 SCRYPT_DEFAULT = {"n": 2 ** 15, "r": 8, "p": 1}
@@ -150,8 +151,10 @@ def totp(secret, counter):
 def _counter(secret, code, after, now):
     """The time step whose code this is: now, or one step off for a slow clock; None for a wrong or an old code."""
     step = int(now) // 30
+    # A Japanese keyboard can type the digits at full width.
+    given = unicodedata.normalize("NFKC", code).encode("utf-8", "replace") if isinstance(code, str) else b""
     for counter in (step - 1, step, step + 1):
-        if counter > after and isinstance(code, str) and hmac.compare_digest(totp(secret, counter), code):
+        if counter > after and hmac.compare_digest(totp(secret, counter).encode(), given):
             return counter
     return None
 
@@ -167,6 +170,8 @@ def turn_on(path, name, secret, code, now=None):
         return False
     with locked(path):
         users = load(path)
+        if name not in users or "totp" in users[name]:      # removed, or turned on by another session, since the start
+            return False
         users[name]["totp"] = {"secret": secret, "used": counter}
         save(path, users)
         return True
@@ -193,8 +198,12 @@ def turn_off(path, name):
 
 
 def mark(path, name):
-    """What changes whenever the password does; None without a password."""
-    return load(path).get(name, {}).get("scrypt", {}).get("salt")
+    """What changes with the password and with two-step login; None without a password. A session keeps the mark from
+    before its login was checked, so it ends when either changed since."""
+    record = load(path).get(name, {})
+    if "scrypt" not in record:
+        return None
+    return hashlib.sha256((record["scrypt"]["salt"] + record.get("totp", {}).get("secret", "")).encode()).hexdigest()
 
 
 def remove(path, name):

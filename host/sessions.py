@@ -5,9 +5,12 @@ that an update of the service logs nobody out: the SHA-256 of its token, the
 account, users.mark() at the login, when it began and when it was last used
 (to the minute). The token itself is held only by the browser. The file is not
 part of the daily copy; the operator's page reads from it who is logged in.
+When it cannot be written it is removed, so that a session that has ended does
+not come back with the next process.
 """
 
 import hashlib
+import glob
 import json
 import logging
 import os
@@ -49,6 +52,8 @@ class Sessions:
         self.lock = threading.Lock()
         self.items = load(path)
         self.saved = 0
+        for left in glob.glob(os.path.join(glob.escape(os.path.dirname(path)), ".sessions-*")):
+            os.unlink(left)     # a process that was killed while it wrote
 
     def create(self, name, mark):
         """A new session's token. mark: users.mark() now; the session ends when it changes."""
@@ -85,9 +90,12 @@ class Sessions:
         with self.lock:
             self._remove([k for k, v in self.items.items() if v["name"] == name])
 
-    def expire(self):
+    def expire(self, mark):
+        """Drop the sessions that have ended, and those of an account whose mark(name) is another now."""
         with self.lock:
             self._expire(self.clock())
+            marks = {name: mark(name) for name in {v["name"] for v in self.items.values()}}
+            self._remove([k for k, v in self.items.items() if v["mark"] != marks[v["name"]]])
 
     def _expire(self, now):
         self._remove(ended(self.items, self.idle, self.max, now))
@@ -105,16 +113,23 @@ class Sessions:
         try:
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.path), prefix=".sessions-")     # mode 600
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump({"format": FORMAT, "sessions": self.items}, fh)
+                json.dump({"format": FORMAT, "sessions": {
+                    k: {**v, "created": v["created"] // 60 * 60, "seen": v["seen"] // 60 * 60}
+                    for k, v in self.items.items()}}, fh)
             os.replace(tmp, self.path)
         except OSError as exc:
             log.warning("the sessions file cannot be written (%s)", type(exc).__name__)
-            if tmp and os.path.exists(tmp):
-                os.unlink(tmp)
+            for path in filter(None, (tmp, self.path)):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass    # not there, or a file system that takes no change at all
 
 
 def ended(items, idle_seconds, max_seconds, now):
-    return [k for k, v in items.items() if now - v["seen"] > idle_seconds or now - v["created"] > max_seconds]
+    """Also those with a time that lies ahead, or is no number: the file or the clock was wrong."""
+    return [k for k, v in items.items() if not (now - idle_seconds <= v["seen"] <= now + 60
+                                                and now - max_seconds <= v["created"] <= now + 60)]
 
 
 class Throttle:

@@ -597,6 +597,12 @@ await noHorizontalScroll("the login with a code");
 await secondStep("login-form", { code: appCode(appKey) });
 check("and takes it", await waitFor(`!document.getElementById("app").hidden && document.getElementById("login-password").value === ""`, 10000));
 await view("account");
+check("with two-step login a new password asks for the code too", await waitFor(`!document.getElementById("password-code-field").hidden && document.getElementById("password-code").required`, 10000));
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the password form with a code at ${w}px`); }
+await secondStep("password-form", { current: "another long password", password: "another long password", again: "another long password", code: "000000" });
+check("a wrong code changes nothing", await waitFor(`document.getElementById("password-error").textContent.startsWith("wrong code")`, 10000));
+await secondStep("password-form", { code: appCode(appKey, 1) });
+check("and the right one changes it", await waitFor(`document.getElementById("password-status").textContent.startsWith("Changed.")`, 10000));
 await js(`document.getElementById("close-account").click()`);
 check("closing asks first and focuses Cancel", await js(`!document.getElementById("close-confirm").hidden && document.activeElement.id === "close-no"`));
 await js(`document.getElementById("close-yes").click()`);

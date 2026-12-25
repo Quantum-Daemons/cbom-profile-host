@@ -50,7 +50,7 @@
     </div>
     <div class="field" id="login-code-field" hidden>
       <label for="login-code">Code from your authenticator app</label>
-      <input id="login-code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+      <input id="login-code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
     </div>
     <div><button type="submit" class="primary">Log in</button></div>
   </form>
@@ -417,6 +417,8 @@ jobs:
         <label for="password-again">The new password again</label>
         <input id="password-again" name="again" type="password" autocomplete="new-password" required>
       </div>
+      <div class="field" id="password-code-field" hidden><label for="password-code">Code from your authenticator app</label>
+        <input id="password-code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div>
       <div><button type="submit" class="secondary">Change password</button></div>
     </form>
     <p id="password-status" role="status"></p>
@@ -440,7 +442,7 @@ jobs:
           <a id="two-step-uri" href="">open it in an app on this device</a>.</p>
         <input id="two-step-key" type="text" readonly aria-describedby="two-step-key-hint"></div>
       <div class="field"><label for="two-step-code">The code that the app shows now</label>
-        <input id="two-step-code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></div>
+        <input id="two-step-code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div>
       <div><button type="submit" class="primary">Confirm</button></div>
     </form>
     <form id="two-step-stop" class="stack" aria-labelledby="two-step-h" hidden>
@@ -448,7 +450,7 @@ jobs:
       <div class="field"><label for="two-step-off-current">Current password</label>
         <input id="two-step-off-current" name="current" type="password" autocomplete="current-password" required></div>
       <div class="field"><label for="two-step-off-code">Code from the app</label>
-        <input id="two-step-off-code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></div>
+        <input id="two-step-off-code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div>
       <div><button type="submit" class="secondary">Turn it off</button></div>
     </form>
     <p id="two-step-error" class="error" role="alert"></p>
