@@ -84,6 +84,8 @@ async function theme(value) {
   await js(`(() => { const t = document.getElementById("theme"); t.value = "${value}"; t.dispatchEvent(new Event("change")); })()`);
 }
 async function noHorizontalScroll(label) {
+  const shown = await js(`[...document.querySelectorAll("[hidden]")].filter((e) => e.getClientRects().length).map((e) => e.tagName + "#" + e.id)`);
+  check("what is hidden is not shown: " + label, shown.length === 0, shown.join(" "));
   const r = await js(`(() => { const d = document.documentElement;
     return { sw: d.scrollWidth, cw: d.clientWidth, bw: document.body.scrollWidth,
              wide: [...document.querySelectorAll("body *")].filter(e => {
