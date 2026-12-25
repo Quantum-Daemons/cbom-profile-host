@@ -15,6 +15,16 @@ the advisory once it is released.
 
 Only `main`. There are no releases yet.
 
+## Updates of dependencies
+
+Dependabot looks for new versions every week.
+
+- A known vulnerability that can be reached in this service: fixed within 30
+  days of its public advisory.
+- One that is already being exploited: within 7 days, or the service is taken
+  offline until it is fixed.
+- Other updates: within 90 days.
+
 ## Scope
 
 In scope: this repository's code and configuration: the service in `host/`

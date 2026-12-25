@@ -17,6 +17,13 @@ URLs, the CycloneDX JSON CBOM artifact and its checksums, and the
 collections' versions and update reasons were changed. Neither is in the
 container image.
 
+host/common_passwords.txt is made from a file of SecLists
+(https://github.com/danielmiessler/SecLists, commit c205c36a445bff37f8e58a9ec829105cd4975c58,
+Passwords/Common-Credentials/xato-net-10-million-passwords-1000000.txt),
+Copyright (c) 2018 Daniel Miessler, distributed under the MIT License, whose
+terms are the same as below. It holds the CRC-32 of each of the first 3,000
+passwords there with 15 characters or more, not the passwords.
+
 pkic/cbom's licence:
 
 MIT License

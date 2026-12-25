@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+import zlib
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}\Z")
 SCRYPT_DEFAULT = {"n": 2 ** 15, "r": 8, "p": 1}
@@ -40,9 +41,12 @@ MAXMEM = 128 * 1024 * 1024
 # and the whole password compared with a list of common and expected ones.
 MIN_LENGTH = 15
 MAX_LENGTH = 1024
-# shortcut: a short list of common passwords this long, and this service's own names; load a published list of leaked
-# ones when accounts hold more than hashes, dates and counts.
-COMMON = frozenset((
+# The 3,000 most common ones of at least MIN_LENGTH characters in a published list of leaked passwords (NOTICE), as the
+# CRC-32 of each in lower case, so that nobody has to read them here. One in 1.4 million others is refused by chance.
+with open(os.path.join(os.path.dirname(__file__), "common_passwords.txt"), encoding="ascii") as _fh:
+    COMMON = frozenset(_fh.read().split())
+# Not leaked, but expected: keyboard runs, well-known examples and this service's own names.
+EXPECTED = frozenset((
     "123456789012345", "1234567890123456", "12345678901234567890", "111111111111111", "1111111111111111",
     "aaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", "abcdefghijklmno", "abcdefghijklmnopqrstuvwxyz", "qwertyuiopasdfgh",
     "qwertyuiopasdfghjkl", "qwertyuiopasdfghjklzxcvbnm", "1q2w3e4r5t6y7u8i", "1q2w3e4r5t6y7u8i9o0p",
@@ -137,7 +141,8 @@ def problem(name, password):
         return "a password has at least %d characters" % MIN_LENGTH
     if len(password) > MAX_LENGTH:
         return "a password has at most %d characters" % MAX_LENGTH
-    if password.lower() in COMMON or password.lower() == name:
+    low = password.lower()
+    if low in EXPECTED or low == name or "%08x" % zlib.crc32(low.encode("utf-8", "replace")) in COMMON:
         return "this password is too easy to guess; several unrelated words make a good one"
     return None
 

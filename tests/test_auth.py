@@ -182,7 +182,7 @@ class LoginTests(ServerCase):
         self.assertEqual(self.request("POST", "/api/account/password", change, cookie=cookie,
                                       headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
         for bad, want in (({"current": "wrong"}, 401), ({"current": None}, 401), ({"new": "too short"}, 422),
-                          ({"new": "passwordpassword"}, 422), ({"new": None}, 422)):
+                          ({"new": "passwordpassword"}, 422), ({"new": "MailCreated5240"}, 422), ({"new": None}, 422)):
             with self.subTest(bad=bad):
                 self.assertEqual(self.request("POST", "/api/account/password", {**change, **bad}, cookie=cookie)[0], want)
         status, headers, _ = self.request("POST", "/api/account/password", change, cookie=cookie)
@@ -197,6 +197,9 @@ class LoginTests(ServerCase):
         body = {"current": "wrong", "new": "four unrelated words here"}
         codes = [self.request("POST", "/api/account/password", body, cookie=cookie)[0] for _ in range(6)]
         self.assertEqual(codes, [401] * 5 + [429])
+
+    def test_the_list_of_common_passwords_is_whole(self):
+        self.assertEqual({len(users.COMMON)} | {len(h) for h in users.COMMON}, {3000, 8})
 
     def test_an_api_token_cannot_change_the_password(self):
         self.login()

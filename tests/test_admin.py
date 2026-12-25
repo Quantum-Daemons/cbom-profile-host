@@ -3,7 +3,6 @@
 import http.client
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -48,7 +47,7 @@ class AdminCase(helpers.ServerCase):
         return next((a for a in self.call("GET", "/api/accounts")[1]["accounts"] if a["name"] == name), None)
 
     def accept(self, link, password="several unrelated words here"):
-        name, token = re.search(r"#invite=([a-z0-9-]+)\.(.+)$", link).groups()
+        name, token = link.split("#invite=")[1].split(".", 1)
         status, headers, _ = self.request("POST", "/auth/invite", {"name": name, "token": token, "password": password})
         return status, (headers["Set-Cookie"] or "").split(";", 1)[0]
 

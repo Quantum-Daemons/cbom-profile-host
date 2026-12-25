@@ -527,8 +527,12 @@ def not_public(ip):
     return None
 
 
-LDH = re.compile(r"(?=.{1,253}\Z)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*"
-                 r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z")
+LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z")
+
+
+def _host_name(text):
+    return len(text) <= 253 and all(map(LABEL.match, text.split(".")))
+
 
 Target = namedtuple("Target", "scheme host port path")
 
@@ -586,7 +590,7 @@ class NetworkPolicy:
         if "@" in parts.netloc:
             raise PolicyError("a URL with user information is refused: %s" % safe(url, 120))
         host = parts.hostname or ""
-        if not (_ip_literal(host) or LDH.match(host)):
+        if not (_ip_literal(host) or _host_name(host)):
             raise PolicyError("not a host name the reader connects to: %s" % safe(host, 120))
         path = parts.path or "/"
         if parts.query:
@@ -862,7 +866,7 @@ def parse_tei(text):
         raise UsageError("the TEI's domain name has user information: %s" % safe(domain, 120))
     if ":" in domain:
         raise UsageError("a port is not allowed in a TEI: %s" % safe(domain, 120))
-    if _ip_literal(domain.strip("[]")) or not LDH.match(domain):
+    if _ip_literal(domain.strip("[]")) or not _host_name(domain):
         raise UsageError("the TEI's domain-name is not a DNS name: %s" % safe(domain, 120))
     if not re.fullmatch(r"[a-z][a-z0-9]*", kind):
         raise UsageError("the TEI's type is lowercase ASCII letters and digits, starting with a "
