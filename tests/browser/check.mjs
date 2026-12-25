@@ -560,9 +560,12 @@ const serverSide = await js(`fetch("/api/history").then(r => r.json())`);
 check("the server's history is empty", serverSide.entries && serverSide.entries.length === 0, JSON.stringify(serverSide));
 await shot("06-deleted-375");
 
+// Logging out brings a fresh page, with nothing of the account left in it.
+await js(`window.before = true, document.getElementById("logout").click()`);
+check("logging out leaves nothing of the account in the page", await waitFor(`!window.before && !document.getElementById("login").hidden`, 10000) &&
+      await js(`document.getElementById("details-company").value === "" && document.getElementById("who").textContent === "" && ["history-table", "tokens-table", "products-table"].every((t) => document.getElementById(t).tBodies[0].rows.length === 0)`));
+
 // An invite link: the invited person sets a password, is logged in, and the link is spent.
-await js(`document.getElementById("logout").click()`);
-await waitFor(`!document.getElementById("login").hidden`);
 await js(`location.hash = ${lit(inviteLink)}`);
 await waitFor(`!document.getElementById("invite").hidden`);
 for (const w of [320, 375, 1280]) { await viewport(w); await noHorizontalScroll(`the invite at ${w}px`); }

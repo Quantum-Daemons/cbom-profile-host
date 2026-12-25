@@ -670,6 +670,7 @@ class App:
         mark = self.mark(name)
         self._check_password(name, password)
         self._second_step(name, body)
+        self.sessions.drop(self._token(environ))    # this browser's earlier session, if it had one
         return self._logged_in(name, mark)
 
     def _second_step(self, name, body):

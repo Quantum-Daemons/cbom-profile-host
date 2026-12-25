@@ -161,6 +161,18 @@ SELinux policy); `/api/status` says what the start-up check found. The same goes
 for Landlock: if it is missing, disabled, below ABI 3, or does not hold in
 the start-up check, runs are refused.
 
+## Who may do what
+
+The server decides this for every request; the page only hides what does not
+apply.
+
+| Who | May | May not |
+|---|---|---|
+| Nobody logged in | read the page, `/legal`, `/healthz` and `/readyz`, log in, use an invite | anything under `/api/` (401) |
+| A session | everything of its own account | anything of another account: a product's or a token's id of another account is answered like one that does not exist (404) |
+| An API token | run checks, and read its account's details, status, history, products and billing record | change or delete anything, or make a token (403) |
+| The operator, on the host only | make an account and its invite, record the check of the Foreign User List, make and delete tokens, close an account | read a CBOM, which is deleted after its run |
+
 ## Users
 
 Users are invited: there is no sign-up. Their names and scrypt password

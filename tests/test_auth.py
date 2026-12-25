@@ -84,6 +84,12 @@ class LoginTests(ServerCase):
         self.assertEqual(self.request("POST", "/auth/logout", {}, cookie=cookie)[0], 200)
         self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
 
+    def test_a_new_login_ends_the_browser_s_earlier_session(self):
+        old, other = self.login(), self.login()
+        status, headers, _ = self.request("POST", "/auth/login", {"name": NAME, "password": PASSWORD}, cookie=old)
+        new = headers["Set-Cookie"].split(";", 1)[0]
+        self.assertEqual([self.request("GET", "/api/status", cookie=c)[0] for c in (new, old, other)], [200, 401, 200])
+
     def test_too_many_failures_lock_the_name(self):
         for _ in range(5):
             self.assertEqual(self.request("POST", "/auth/login",
