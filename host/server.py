@@ -16,6 +16,8 @@
     DELETE /api/history      delete this user's history (a session only)
     POST   /api/account/password  {"current", "new"} (a session only); every
                              other session of the account ends
+    POST   /api/tokens       {"label"}: make an API token, shown once (a
+                             session only)
 
 Every /api/ route needs a session, or an API token (Authorization: Bearer)
 for GET /api/status, POST /api/evaluate and GET /api/history.
@@ -483,6 +485,13 @@ class App:
                 raise HTTPError(404, "no such product for this account", "input_rejected")
             return _json(200, {"deleted": True})
         if path == "/api/tokens":
+            if method == "POST":  # a session only: TOKEN_ROUTES has no such route
+                self._require(method, "POST", environ)
+                try:
+                    token, token_id = self.accounts.add_token(name, self._body(environ, 1024).get("label"))
+                except ValueError as exc:
+                    raise HTTPError(422, str(exc), "input_rejected") from None
+                return _json(200, {"token": token, "id": token_id})
             self._require(method, "GET", environ)
             return _json(200, {"tokens": self.accounts.tokens_list(name)})
         if path.startswith("/api/tokens/"):

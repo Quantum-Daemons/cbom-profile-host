@@ -308,10 +308,62 @@
     <p id="keep-status" role="status"></p>
   </section>
 
-  <section id="tokens" aria-labelledby="tokens-h" hidden>
+  <section id="tokens" aria-labelledby="tokens-h">
     <h3 id="tokens-h">API tokens</h3>
-    <p class="hint">For uploads from your own CI. The operator makes them; you can revoke them here.</p>
-    <table id="tokens-table">
+    <p>To check a CBOM from your own CI: at each release, and once a week, because the rules can change while your CBOM
+      stays the same.</p>
+    <details id="ci-example">
+      <summary>An example for GitHub Actions</summary>
+      <div>
+      <p>It expects cbom.json and answers.json in your repository, or made by an earlier step, and the token as the secret
+        CBOM_PROFILE_TOKEN. It fails when the CBOM does not conform or was not evaluated.</p>
+      <pre tabindex="0">name: CBOM profile check
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check cbom.json with answers.json
+        env:
+          CBOM_PROFILE_TOKEN: ${{ secrets.CBOM_PROFILE_TOKEN }}
+        run: |
+          jq -n --rawfile cbom cbom.json --rawfile answers answers.json \
+            '{cbom: ($cbom | @base64), answers: ($answers | @base64)}' &gt; request.json
+          curl -sS --retry 3 --data-binary @request.json \
+            -H "Authorization: Bearer $CBOM_PROFILE_TOKEN" -H "Content-Type: application/json" \
+            -H "Idempotency-Key: $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            https://cbom-profile.daemons.jp/api/evaluate &gt; report.json
+          jq -r '.result, .error // empty, (.steps[]? | "\(.tool): exit \(.exit)")' report.json
+          jq -e '.result == "evaluated" and
+            ([.steps[] | select(.tool | startswith("validate")).exit] | all(. == 0))' report.json &gt; /dev/null
+</pre>
+      </div>
+    </details>
+    <form id="token-form" class="stack" aria-labelledby="tokens-h">
+      <div class="field">
+        <label for="token-label">Label</label>
+        <p id="token-hint" class="hint">Where you will use it, such as the repository's name. A token can run checks and read
+          your history, account details, products and billing record; it cannot change or delete anything.</p>
+        <input id="token-label" name="label" type="text" maxlength="64" autocomplete="off" aria-describedby="token-hint" required>
+      </div>
+      <div><button type="submit" class="secondary">Make a token</button></div>
+    </form>
+    <div id="token-made" class="field" hidden>
+      <label for="token-value">Your new token</label>
+      <p id="token-value-hint" class="hint">Copy it now into your CI's secrets: it is not shown again, and we keep only its
+        SHA-256.</p>
+      <input id="token-value" type="text" readonly aria-describedby="token-value-hint">
+    </div>
+    <p id="token-error" class="error" role="alert"></p>
+    <table id="tokens-table" hidden>
       <thead><tr><th scope="col">Label</th><th scope="col">Made</th><th scope="col">Action</th></tr></thead>
       <tbody></tbody>
     </table>

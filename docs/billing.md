@@ -164,8 +164,9 @@ Each change is recorded in the ledger.
 
 ### API tokens
 
-For uploads from CI: `Authorization: Bearer cph_...`. `token add` prints the
-token once; the accounts file keeps its SHA-256, its id, its label and when
+For uploads from CI (`docs/ci.md` has an example): `Authorization: Bearer cph_...`.
+The account holder makes one in the Account tab, or the operator with `token add`; it is shown
+once; the accounts file keeps its SHA-256, its id, its label and when
 it was made. A token may `POST /api/evaluate` and read `GET /api/status`, `/api/history`,
 `/api/history/daily`, `/api/history/export`, `/api/account`, `/api/ledger`
 and `/api/products`; it cannot delete, patch, create or close (403; log in
