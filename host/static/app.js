@@ -209,7 +209,15 @@ function renderStatus(s) {
   example.href = "https://github.com/pkic/cbom/blob/" + ref + "/docs/methodology/policies/policy-algorithm-transition.policy.json";
   byId("policy-note").replaceChildren("To judge the algorithms by your own dates or list instead of the example policy. " +
     "As JSON, at most " + size(s.limits.answersBytes) + ". ", example, ".");
-  byId("cbom-hint").textContent = "CycloneDX 1.6, 1.7 or 2.0, as JSON, at most " + size(s.limits.cbomBytes) + ".";
+  // For a first try without a CBOM of one's own: a scanner's CBOM and its answers, from the working group's tests.
+  const sample = (text, file) => {
+    const a = el("a", text);
+    a.href = "https://github.com/pkic/cbom/blob/" + ref + "/tests/fixtures/scanner/" + file;
+    return a;
+  };
+  byId("cbom-hint").replaceChildren("CycloneDX 1.6, 1.7 or 2.0, as JSON, at most " + size(s.limits.cbomBytes) +
+    ". None at hand? Try the working group's ", sample("example CBOM", "source-scan-1.6.cdx.json"), " with ",
+    sample("its answers file", "answers-complete.json"), ".");
   if (s.billing && s.billing.enabled) {
     const b = s.billing;
     kv(dl, "Evaluations left", b.available + " (" + b.allowanceLeft + " of this month's " +

@@ -13,7 +13,7 @@
 // these checks also has a control: a page broken on purpose, which it must
 // find. Screenshots and results.json go to <shots-dir>. tests/browser/run.sh
 // starts everything.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -176,6 +176,9 @@ check("the page says the isolation is on", isolation.startsWith("The isolation i
 const status = await js(`fetch("/api/status").then(r => r.json())`);
 const answers = await js(`(() => { const a = document.querySelector("#answers-note a");
   return { disabled: document.getElementById("answers-file").disabled, note: document.getElementById("answers-note").textContent, link: a && a.href }; })()`);
+const samples = await js(`[...document.querySelectorAll("#cbom-hint a")].map((a) => a.href)`);
+check("the CBOM's note links to an example and its answers, which the pinned commit has",
+      samples.length === 2 && samples.every((h) => h.startsWith(`https://github.com/pkic/cbom/blob/${status.toolCommit}/tests/fixtures/scanner/`) && existsSync(join(scannerFixtures, h.split("/").pop()))), samples.join(" "));
 check("the answers input is enabled, and its note links to the format at the pinned commit",
       !answers.disabled && answers.note.includes(status.limits.answersBytes / 1024 + " KiB") &&
       answers.link === `https://github.com/pkic/cbom/blob/${status.toolCommit}/docs/methodology/scanner-to-profile.md`,
