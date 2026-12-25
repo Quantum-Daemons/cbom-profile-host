@@ -12,8 +12,9 @@ def legal_html():
     return """<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Legal notice - cbom-profile-host</title>
-<link rel="stylesheet" href="/static/app.css"></head>
+<title>Legal notice - CBOM Profile Check by Quantum Daemons</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script></head>
 <body>
 <main id="main" tabindex="-1">
 <h1>Legal notice</h1>
@@ -51,7 +52,8 @@ against Japan's Foreign User List is recorded.</li>
 <p>We keep the account name, company and contact details you give, consent version and time, plan and
 credit balance, product names you create, evaluation history (SHA-256, date, tool commit, exit statuses
 and counts) and the billing record (account, UTC time, random evaluation id, result type and credits used).
-We do not keep the CBOM or answers content after a run. We do not sell personal data or send it to third
+We do not keep the CBOM or answers content after a run. Your browser keeps a session cookie while you are logged
+in and, if you choose a light or dark theme, that choice, which it does not send to us. We do not sell personal data or send it to third
 parties; it is hosted on the operator's server and may be disclosed where law requires it. You can delete
 evaluation history row by row, export it, shorten retention, revoke API tokens and close the account;
 the billing record remains as described above.</p>
@@ -85,8 +87,9 @@ def order_html():
     return """<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ordering - cbom-profile-host</title>
-<link rel="stylesheet" href="/static/app.css"></head>
+<title>Ordering - CBOM Profile Check by Quantum Daemons</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script></head>
 <body>
 <main id="main" tabindex="-1">
 <h1>Ordering</h1>

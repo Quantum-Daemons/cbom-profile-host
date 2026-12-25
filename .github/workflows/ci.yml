@@ -68,7 +68,7 @@ jobs:
         # and the webhook receiver from the same image with synthetic events.
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          curl -fsSL -o "$RUNNER_TEMP/default.json" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/default.json" \
             https://raw.githubusercontent.com/moby/profiles/a0fa70805f742f7da15b367770d802ea2a86c68b/seccomp/default.json
           python3 deploy/seccomp.py "$RUNNER_TEMP/default.json" "$RUNNER_TEMP/seccomp.json"
           sh tests/image/check.sh cbom-profile-host:ci "$RUNNER_TEMP/seccomp.json"

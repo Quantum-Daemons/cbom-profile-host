@@ -11,14 +11,57 @@ function el(tag, text, cls) {
 
 function byId(id) { return document.getElementById(id); }
 
-// The result types of a run (host/tools.py, RESULTS).
+// The result types of a run.
 const RESULT_TEXT = {
-  evaluated: "evaluated",
-  input_rejected: "the input was refused (not counted)",
-  tool_error: "a tool failed (not counted)",
-  limit: "a limit stopped a tool (not counted)",
-  infra_failure: "the service could not run or keep it (not counted)",
+  evaluated: "Evaluated",
+  input_rejected: "The input was refused (not counted)",
+  tool_error: "A tool failed (not counted)",
+  limit: "A limit stopped a tool (not counted)",
+  infra_failure: "The service could not run or keep it (not counted)",
 };
+
+// Each tool in plain words, and what its documented exit statuses mean.
+const VERDICT = { 0: "conforms", 1: "does not conform", 3: "profile error", 4: "refused, not assessed" };
+const STEPS = {
+  "cdx17_to_20.py": { name: "Convert to CycloneDX 2.0", ended: { 0: "converted", 1: "refused: the CBOM names no subject" } },
+  "scanner_to_profile.py": { name: "Add your answers", ended: { 0: "added; the result conforms", 1: "added; the result does not conform",
+    2: "refused the input", 3: VERDICT[3], 4: VERDICT[4] } },
+  "validate_cbom.py": { name: "Check against the profile", ended: VERDICT },
+  "evaluate_policy.py": { name: "Evaluate the algorithm policy", ended: { 0: "evaluated" } },
+};
+
+function stepName(s) {
+  return (STEPS[s.tool] || { name: s.tool }).name + ((s.args || []).includes("--json") ? ", as data" : "");
+}
+
+function endedText(s) {
+  if (s.timedOut) return "stopped after the step timeout";
+  if (s.exit === undefined || s.exit === null) return "no exit status";
+  const meaning = STEPS[s.tool] && STEPS[s.tool].ended[s.exit];
+  return (meaning ? meaning + " " : "") + "(exit " + s.exit + ")";
+}
+
+function size(bytes) {
+  return bytes >= 1048576 ? bytes / 1048576 + " MiB" : bytes / 1024 + " KiB";
+}
+
+function rulesLink(commit) {
+  if (!/^[0-9a-f]{40}$/.test(commit)) return String(commit);
+  const a = el("a", "pkic/cbom at " + commit.slice(0, 12));
+  a.href = "https://github.com/pkic/cbom/tree/" + commit;
+  return a;
+}
+
+function cells(labels, values) {
+  const tr = el("tr");
+  values.forEach((v, i) => {
+    const td = el("td");
+    if (v instanceof Node) td.append(v); else td.textContent = String(v);
+    td.dataset.label = labels[i];
+    tr.append(td);
+  });
+  return tr;
+}
 
 function list(items) {
   const ul = el("ul");
@@ -78,7 +121,19 @@ async function api(method, path, body) {
 function show(id) {
   byId("login").hidden = id !== "login";
   byId("invite").hidden = id !== "invite";
-  byId("app").hidden = id !== "app";
+  byId("app").hidden = byId("tabs").hidden = byId("logout").hidden = id !== "app";
+}
+
+const VIEWS = ["check", "history", "guide", "account"];
+
+// The tab the address names; no element has these ids, so the browser itself does not scroll.
+function showView() {
+  const view = VIEWS.find((v) => location.hash === "#" + v) || "check";
+  for (const v of VIEWS) byId("view-" + v).hidden = v !== view;
+  for (const a of document.querySelectorAll("#tabs a")) {
+    if (a.hash === "#" + view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  window.scrollTo(0, 0);
 }
 
 function readBase64(file) {
@@ -112,62 +167,32 @@ function download(name, text) {
 
 function renderSandbox(sb) {
   const line = byId("sandbox-line");
-  const dl = byId("sandbox");
-  dl.replaceChildren();
-  const ll = sb.landlock || {};
-  if (sb.mode === "confined") {
-    line.className = "status-line ok";
-    line.textContent = "Confined: each tool runs in its own network namespace and under " +
-      "Landlock ABI " + ll.abi + ".";
-  } else if (sb.mode === "none") {
-    line.className = "status-line warn";
-    line.textContent = "Not confined: CBOM_HOST_ALLOW_NO_SANDBOX=1 is set, so the tools run " +
-      "without the sandbox (no network namespace, no Landlock). For local development only.";
-  } else {
-    line.className = "status-line warn";
-    line.textContent = "The sandbox is not available, so runs are refused.";
-  }
-  if (sb.network) {
-    kv(dl, "Network namespace", (sb.network.ok ? "" : "Not available: ") + sb.network.detail);
-  }
-  if (sb.landlock) {
-    if (ll.ok && sb.mode !== "confined") {
-      kv(dl, "Landlock", "ABI " + ll.abi + ", and the start-up check passed; not used, since " +
-        (sb.mode === "none" ? "the tools run without the sandbox." : "runs are refused."));
-    } else if (ll.ok) {
-      kv(dl, "Landlock", "ABI " + ll.abi);
-      kv(dl, "The tools can read", list(ll.readOnly));
-      kv(dl, "They can write", ll.readWrite);
-      kv(dl, "Denied", list(ll.denies));
-      kv(dl, "Not covered", list(ll.notCovered));
-    } else {
-      kv(dl, "Landlock", "Not available: " + ll.detail);
-    }
-  }
-  if (!sb.network && !sb.landlock) kv(dl, "Detail", sb.detail);
+  line.className = "status-line" + (sb.mode === "confined" ? "" : " warn");
+  line.textContent = sb.mode === "confined"
+    ? "The isolation is on. It was tested when the service started: a step has no network, can open only the tools, " +
+      "what they need to run and its own run's folder, and can write only to that folder."
+    : sb.mode === "none"
+      ? "The isolation is off. This setting is for local development only."
+      : "The isolation is not available, so checks are refused for now.";
 }
 
 function renderStatus(s) {
   const dl = byId("status");
   dl.replaceChildren();
-  kv(dl, "Tool commit", s.toolCommit);
-  kv(dl, "Tool files", s.toolFiles.join(", "));
-  kv(dl, "Tool files SHA-256", s.toolFilesSha256);
-  kv(dl, "Limits", "CBOM " + s.limits.cbomBytes + " bytes, answers " + s.limits.answersBytes +
-    " bytes, " + s.limits.stepTimeoutSeconds + " s per tool");
+  kv(dl, "Rules and tools", rulesLink(s.toolCommit));
+  kv(dl, "Largest CBOM", size(s.limits.cbomBytes));
+  kv(dl, "Largest answers file", size(s.limits.answersBytes));
+  kv(dl, "Time for each step", s.limits.stepTimeoutSeconds + " seconds");
+  kv(dl, "Checks at the same time", s.limits.runsPerAccount + " per account");
   renderSandbox(s.sandbox);
 
   // The answers file's format is pkic/cbom's, described at the pinned commit.
   const ref = /^[0-9a-f]{40}$/.test(s.toolCommit) ? s.toolCommit : "main";
-  const doc = el("a", "scanner-to-profile.md");
+  const doc = el("a", "The format");
   doc.href = "https://github.com/pkic/cbom/blob/" + ref + "/docs/methodology/scanner-to-profile.md";
-  byId("answers-note").replaceChildren(
-    "What only the producer knows about the CBOM's subject and interfaces, in the format of ",
-    doc, ", as JSON, at most " + s.limits.answersBytes + " bytes. With it, " +
-    "scanner_to_profile.py reads the CBOM and the answers and writes the profile form, which " +
-    "the other tools then read.");
-  byId("cbom-hint").textContent = "CycloneDX 1.6, 1.7 or 2.0, as JSON, at most " +
-    s.limits.cbomBytes + " bytes.";
+  byId("answers-note").replaceChildren("What only the producer knows about the CBOM's subject and interfaces, as JSON, " +
+    "at most " + size(s.limits.answersBytes) + ". ", doc);
+  byId("cbom-hint").textContent = "CycloneDX 1.6, 1.7 or 2.0, as JSON, at most " + size(s.limits.cbomBytes) + ".";
   if (s.billing && s.billing.enabled) {
     const b = s.billing;
     kv(dl, "Evaluations left", b.available + " (" + b.allowanceLeft + " of this month's " +
@@ -175,12 +200,8 @@ function renderStatus(s) {
   }
   byId("run-button").disabled = s.sandbox.mode === "unavailable";
   byId("who").textContent = s.name;
-  byId("retention").textContent =
-    "Kept for each run: the SHA-256 of the CBOM and of the answers file (when sent), the " +
-    "date, the tool commit, the result, and each tool's exit status and counts. Entries " +
-    "older than " + s.retentionDays + " days are removed. You can delete the evaluation " +
-    "history; the separate billing record (account, time, result type, credits; no CBOM, " +
-    "answers or SHA-256) remains.";
+  byId("retention").textContent = "Lines older than " + s.retentionDays + " days are removed. The files themselves are " +
+    "never kept: compare the SHA-256 with your own copy to tell which file a line is about.";
 }
 
 // ------------------------------------------------------------------ report
@@ -194,6 +215,45 @@ function outputBlock(article, title, text, label) {
   article.append(pre);
 }
 
+const MAX_ROWS = 200;
+
+function table(caption, labels, rows) {
+  const t = el("table");
+  t.append(el("caption", caption + (rows.length > MAX_ROWS ? " The first " + MAX_ROWS + " of " + rows.length +
+    "; the rest is in what the tools printed." : "")));
+  const head = el("tr");
+  for (const label of labels) { const th = el("th", label); th.scope = "col"; head.append(th); }
+  t.createTHead().append(head);
+  t.createTBody().append(...rows.slice(0, MAX_ROWS).map((row) => cells(labels, row)));
+  return t;
+}
+
+// The tools' own JSON as tables: the profile's rows that are not met, by level, and the policy's status for each algorithm.
+function findings(steps) {
+  const parsed = (tool) => {
+    try { return JSON.parse(steps.find((s) => s.tool === tool && (s.stdout || "").trimStart().startsWith("{")).stdout); }
+    catch (_e) { return null; }
+  };
+  const out = [];
+  const report = (parsed("validate_cbom.py") || {}).report;
+  if (report) {
+    const rows = [...report.product, ...report.references].map((r) => ["the whole CBOM", r])
+      .concat(report.interfaces.flatMap((i) => i.rows.map((r) => [i.interfaceId, r]))).filter(([, r]) => r.ok === false);
+    out.push(el("h3", "Items the profile asks for that are not met"));
+    out.push(rows.length ? table("Only a MUST decides whether it conforms.", ["Level", "Where", "Item", "What the tool says", "Rule"],
+      ["MUST", "SHOULD", "MAY"].flatMap((level) => rows.filter(([, r]) => r.level === level))
+        .map(([where, r]) => [r.level, where, r.description || r.attribute, r.detail, r.id])) : el("p", "None: every item is met."));
+  }
+  const policy = parsed("evaluate_policy.py");
+  if (policy && policy.findings.length) {
+    out.push(el("h3", "The status of each algorithm"));
+    out.push(table("By the example policy, on " + policy.evaluationDate + ".", ["Interface", "Used for", "Algorithm", "Status", "Next change"],
+      policy.findings.map((f) => [f.interface, f.attribute, f.value, f.status,
+        f.nextTransition ? f.nextTransition.status + " after " + f.nextTransition.after : "none given"])));
+  }
+  return out;
+}
+
 function renderSteps(r) {
   const head = byId("report-head");
   head.replaceChildren();
@@ -202,63 +262,69 @@ function renderSteps(r) {
   warn.textContent = r.unassessable
     ? (r.assessment || "Not assessed: the CBOM declares no interfaces; an empty summary is not a finding.")
     : "";
-  kv(head, "SHA-256 of the CBOM", r.sha256);
-  if (r.answersSha256) kv(head, "SHA-256 of the answers file", r.answersSha256);
+  kv(head, "Result", RESULT_TEXT[r.result] || r.result);
   kv(head, "Date (UTC)", r.date);
-  kv(head, "Tool commit", r.toolCommit);
-  if (r.result) kv(head, "Result", RESULT_TEXT[r.result] || r.result);
-  if (r.requestId) kv(head, "Request id", r.requestId);
-  const out = byId("report-steps");
-  out.replaceChildren();
-  r.steps.forEach((s, i) => {
-    const a = el("article", null, "step");
-    a.append(el("h3", (i + 1) + ". " + s.tool));
-    const dl = el("dl", null, "kv");
-    kv(dl, "Arguments", el("code", s.args.join(" ")));
-    kv(dl, "Exit status", s.timedOut ? "stopped after the step timeout" : s.exit);
-    if (s.truncated) kv(dl, "Output", "cut at the size limit");
-    a.append(dl);
+  kv(head, "SHA-256 of the CBOM", el("span", r.sha256, "mono"));
+  if (r.answersSha256) kv(head, "SHA-256 of the answers file", el("span", r.answersSha256, "mono"));
+  kv(head, "Rules and tools", rulesLink(r.toolCommit));
+  if (r.requestId) kv(head, "Request id", el("span", r.requestId, "mono"));
+
+  // The history's line has one entry a step, without the second print of the profile check, and the counts.
+  byId("report-table").tBodies[0].replaceChildren(...((r.history || {}).steps || []).map((s) =>
+    cells(["Step", "Ended with", "Counted"], [stepName(s), endedText(s), countsText(s) || "nothing to count"])));
+
+  byId("report-findings").replaceChildren(...findings(r.steps));
+
+  const last = r.steps.length - 1;
+  byId("report-steps").replaceChildren(...r.steps.map((s, i) => {
+    const box = el("details", null, "step");
+    box.open = i === last && !(s.tool === "evaluate_policy.py" && s.exit === 0);  // the step that stopped the run
+    box.append(el("summary", (i + 1) + ". " + stepName(s) + ": " + endedText(s)));
+    const a = el("div");
+    box.append(a);
     if (s.outputWithheld) {
-      a.append(el("p", "Its output is not returned: this run is not counted as an " +
-                       "evaluation.", "none"));
-      out.append(a);
-      return;
+      a.append(el("p", "Its output is not returned: this run is not counted as an evaluation.", "none"));
+      return box;
     }
-    outputBlock(a, "Output", s.stdout, "Output of " + s.tool);
-    outputBlock(a, "Errors (stderr)", s.stderr, "Errors of " + s.tool);
+    if (s.truncated) a.append(el("p", "The output was cut at the size limit.", "error"));
+    outputBlock(a, "Output", s.stdout, "Output of step " + (i + 1));
+    if (s.stderr) outputBlock(a, "Messages", s.stderr, "Messages of step " + (i + 1));
     const actions = el("div", null, "actions");
-    if (s.stdout && s.stdout.trimStart().startsWith("{")) {
-      const b = el("button", "Download the output", "secondary");
+    const offer = (label, name, text) => {
+      const b = el("button", label, "secondary");
       b.type = "button";
-      b.addEventListener("click", () => download(s.tool.replace(".py", "") + "-output.json",
-                                                 s.stdout));
+      b.addEventListener("click", () => download(name, text));
       actions.append(b);
+    };
+    if (s.stdout) {
+      offer("Download the output", s.tool.replace(".py", "") + "-output." +
+        (s.stdout.trimStart().startsWith("{") ? "json" : "txt"), s.stdout);
     }
-    if (s.outputFile) {
-      const b = el("button", "Download " + s.outputFile.name, "secondary");
-      b.type = "button";
-      b.addEventListener("click", () => download(s.outputFile.name, s.outputFile.text));
-      actions.append(b);
-    }
+    if (s.outputFile) offer("Download " + s.outputFile.name, s.outputFile.name, s.outputFile.text);
     if (actions.childElementCount) a.append(actions);
-    out.append(a);
-  });
+    const again = el("p", "To repeat it, run pkic/cbom's own tool: ", "hint");
+    again.append(el("code", s.tool + " " + s.args.join(" ")));
+    a.append(again);
+    return box;
+  }));
   byId("report").hidden = false;
 }
 
 // ----------------------------------------------------------------- history
 
 function countsText(step) {
-  const parts = [];
-  for (const key of ["failedRows", "summary"]) {
-    if (step[key]) {
-      const label = key === "failedRows" ? "failed rows" : "summary";
-      const entries = Object.entries(step[key]);
-      parts.push(label + ": " + (entries.length
-        ? entries.map(([k, v]) => k + " " + v).join(", ") : "empty"));
-    }
-  }
-  return parts.join("; ");
+  const pairs = (o) => Object.entries(o).map(([k, v]) => k + " " + v).join(", ");
+  if (step.failedRows) return "not met: " + pairs(step.failedRows);
+  if (step.summary) return pairs(step.summary) || "no algorithm to evaluate";
+  return "";
+}
+
+// A SHA-256, short until it is opened.
+function digest(label, value) {
+  if (!value) return el("div", label + ": none sent");
+  const d = el("details");
+  d.append(el("summary", label + " " + value.slice(0, 12) + "…"), el("span", value, "mono"));
+  return d;
 }
 
 let historyCount = 0;
@@ -266,34 +332,19 @@ let historyCount = 0;
 async function loadHistory() {
   const r = await api("GET", "/api/history");
   if (r.status === 401) { show("login"); return; }
-  const body = document.querySelector("#history tbody");
+  const body = byId("history-table").tBodies[0];
   body.replaceChildren();
   const entries = r.status === 200 ? r.data.entries.slice().reverse() : [];
   historyCount = entries.length;
   for (const e of entries) {
-    const tr = el("tr");
-    const cells = [["Date (UTC)", e.date, "date"], ["SHA-256 of the CBOM", e.sha256, "mono"],
-                   ["SHA-256 of the answers file", e.answersSha256 || "none sent",
-                    e.answersSha256 ? "mono" : ""],
-                   ["Tool commit", e.toolCommit, "mono"]];
-    for (const [label, v, cls] of cells) {
-      const td = el("td", v, cls);
-      td.setAttribute("data-label", label);
-      tr.append(td);
-    }
-    const td = el("td");
-    td.setAttribute("data-label", "Exit status and counts, by tool");
-    const lines = e.steps.map((s) => {
-      const counts = countsText(s);
-      return s.tool + ": " + (s.timedOut ? "stopped after the step timeout"
-        : "exit " + (s.exit === undefined ? "none" : s.exit)) + (counts ? "; " + counts : "");
-    });
-    if (e.result) lines.unshift("Result: " + (RESULT_TEXT[e.result] || e.result));
-    td.append(list(lines));
-    tr.append(td);
+    const files = el("div");
+    files.append(digest("CBOM", e.sha256), digest("Answers", e.answersSha256), digest("Rules", e.toolCommit));
+    const tr = cells(["Date (UTC)", "Result", "Files and rules", "Steps"], [e.date, RESULT_TEXT[e.result] || e.result || "",
+      files, list(e.steps.map((s) => stepName(s) + ": " + endedText(s) + (countsText(s) ? "; " + countsText(s) : "")))]);
+    tr.cells[0].className = "date";
     body.append(tr);
   }
-  byId("history").hidden = entries.length === 0;
+  byId("history-table").hidden = entries.length === 0;
   byId("history-empty").hidden = entries.length !== 0;
   byId("delete-history").disabled = entries.length === 0;
 }
@@ -323,6 +374,7 @@ async function start() {
   if (r.status !== 200) { show("login"); byId("login-name").focus(); return; }
   renderStatus(r.data);
   show("app");
+  showView();
   await loadHistory();
 }
 
@@ -365,9 +417,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   byId("logout").addEventListener("click", async () => {
     await api("POST", "/auth/logout");
-    byId("report-steps").replaceChildren();
+    for (const id of ["report-steps", "report-findings", "report-head"]) byId(id).replaceChildren();
     byId("report").hidden = true;
-    document.querySelector("#history tbody").replaceChildren();
+    byId("history-table").tBodies[0].replaceChildren();
     closeConfirm();
     show("login");
     byId("login-name").focus();
@@ -396,7 +448,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const status = byId("run-status");
     const button = byId("run-button");
     msg.textContent = "";
-    status.textContent = "Running the tools…";
+    status.textContent = "Running the check…";
     button.disabled = true;
     try {
       const cbom = await readBase64(f.cbom.files[0]);
@@ -409,9 +461,7 @@ document.addEventListener("DOMContentLoaded", () => {
       } else if (r.status === 200) {
         renderSteps(r.data);
         status.textContent = (r.data.result === "evaluated"
-          ? "Done: " + r.data.steps.length + " tool runs."
-          : "Result: " + r.data.result + ". " + r.data.steps.length + " tool runs.") +
-          " The report is below.";
+          ? "Done." : RESULT_TEXT[r.data.result] + ".") + " The report is below.";
         await loadHistory();
         byId("report-h").focus();
       } else if (r.data && Array.isArray(r.data.steps)) {
@@ -431,8 +481,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // history keeps the run's line.
         status.textContent = "";
         byId("report").hidden = true;
-        msg.textContent = r.data.tool + " refused the input (exit " + r.data.exit + "): " +
-          r.data.error;
+        msg.textContent = "The step \"" + stepName(r.data) + "\" refused the input. " + r.data.error;
         await loadHistory();
       } else {
         status.textContent = "";
@@ -472,6 +521,6 @@ document.addEventListener("DOMContentLoaded", () => {
     byId("history-h").focus();
   });
 
-  window.addEventListener("hashchange", () => { if (inviteFromAddress()) start(); });
+  window.addEventListener("hashchange", () => { if (inviteFromAddress()) start(); else showView(); });
   start();
 });
