@@ -98,17 +98,22 @@ function answersSkeleton(cbom, now) {
   const kind = (c) => (c.cryptoProperties || {}).assetType;
   const named = (c) => c["bom-ref"] ? { "bom-ref": c["bom-ref"] } : c.name;
   const blank = { interfaceType: "", endpointRoles: { client: "", server: "" }, uses: [] };
+  const list = (x) => Array.isArray(x) ? x : [];
+  const algorithms = new Set(crypto.filter((c) => kind(c) === "algorithm").map((c) => c["bom-ref"]));
+  // The algorithms the protocol's own cipher suites name: scanner_to_profile.py does not read those links.
+  const suiteUses = (c) => [...new Set(list((c.cryptoProperties.protocolProperties || {}).cipherSuites)
+    .flatMap((s) => list((s || {}).algorithms)))].filter((r) => r && algorithms.has(r)).map((r) => ({ "bom-ref": r }));
   const protocols = crypto.filter((c) => kind(c) === "protocol");
   const answers = {
     $comment: "Fill in every \"\" and delete what does not apply. interfaceType: management, service, interconnect, " +
       "peer or storage. lifecycleStage: intended, implemented, configured or observed. coverage: all, all-external or " +
-      "partial. uses: which of these algorithms the interface uses: " +
+      "partial. uses: which algorithms the interface uses; it starts with those its cipher suites name in the CBOM. All of them: " +
       JSON.stringify(crypto.filter((c) => kind(c) === "algorithm").map(named)),
     producer: { name: "", timestamp: now },
     lifecycleStage: "",
     coverage: "",
     interfaces: protocols.length
-      ? protocols.map((c, i) => ({ "bom-ref": "interface-" + (i + 1), name: c.name, scannerElement: named(c), ...blank }))
+      ? protocols.map((c, i) => ({ "bom-ref": "interface-" + (i + 1), name: c.name, scannerElement: named(c), ...blank, uses: suiteUses(c) }))
       : [{ "bom-ref": "interface-1", name: "", ...blank }],
   };
   if (!((cbom.metadata || {}).component || {}).name) answers.subject = { type: "product", componentType: "application", name: "" };

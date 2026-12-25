@@ -364,6 +364,12 @@ const started = JSON.parse(await js(`window.started.text()`));
 check("it has an interface for each protocol of the CBOM, its blanks empty, and says nothing was sent",
       started.interfaces.length > 0 && started.interfaces.every((i) => i.interfaceType === "") &&
       (await js(`document.getElementById("answers-status").textContent`)).includes("nothing was sent"), JSON.stringify(started.interfaces));
+// one bom-ref twice, one that names nothing, one that is no algorithm, and a suite list that is not a list
+const suites = await js(`(() => { const alg = (r) => ({ type: "cryptographic-asset", name: r, "bom-ref": r, cryptoProperties: { assetType: "algorithm" } });
+  const proto = (r, cipherSuites) => ({ type: "cryptographic-asset", name: r, "bom-ref": r, cryptoProperties: { assetType: "protocol", protocolProperties: { type: "tls", cipherSuites } } });
+  return JSON.stringify(answersSkeleton({ components: [alg("kem"), alg("aes"), alg("unused"),
+    proto("tls", [{ algorithms: ["kem", "aes"] }, { algorithms: ["aes", "gone", "tls"] }, null]), proto("odd", "x")] }, "now").interfaces.map((i) => i.uses)); })()`);
+check("it starts with the algorithms the interface's own cipher suites name", suites === '[[{"bom-ref":"kem"},{"bom-ref":"aes"}],[]]', suites);
 const evaluate = (answers) => js(`(async () => { const b = (t) => btoa(unescape(encodeURIComponent(t)));
   const cbom = await document.getElementById("cbom-file").files[0].text();
   const r = await api("POST", "/api/evaluate", { cbom: b(cbom), answers: b(${JSON.stringify(JSON.stringify(answers))}) });
