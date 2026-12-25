@@ -11,7 +11,7 @@ from unittest import mock
 import helpers
 from helpers import NAME, PASSWORD, ServerCase, b64
 
-from host import runs, tools, users
+from host import runs, server, tools, users
 
 OTHERS = ("other", "third")
 
