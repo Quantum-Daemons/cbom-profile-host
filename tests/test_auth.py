@@ -162,7 +162,8 @@ class LoginTests(ServerCase):
 
     def test_the_page_has_no_inline_script_or_style_and_no_outside_resource(self):
         for path, ctype in (("/", "text/html"), ("/static/app.js", "text/javascript"),
-                            ("/static/app.css", "text/css"), ("/static/flow.svg", "image/svg+xml")):
+                            ("/static/app.css", "text/css"), ("/static/theme.js", "text/javascript"),
+                            ("/legal", "text/html"), ("/order", "text/html")):
             with self.subTest(path=path):
                 status, headers, body = self.request("GET", path)
                 self.assertEqual(status, 200)
@@ -173,9 +174,13 @@ class LoginTests(ServerCase):
                                "insertAdjacentHTML", "document.write", "eval(", ".style.",
                                "<script>", " on" + "click=", "url(http", "src=\"http"):
                     self.assertNotIn(needle, text)
-        _, _, svg = self.request("GET", "/static/flow.svg")
-        self.assertNotIn(b"<script", svg)
-        self.assertNotIn(b"href=", svg)  # the arrows refer only to a marker inside it
+
+    def test_the_page_names_no_file_of_the_service_or_the_server(self):
+        # The report names pkic/cbom's tools, so that a step can be repeated; the page and its diagram do not.
+        page = self.request("GET", "/")[2].decode()
+        for needle in (".py", "host/", "/usr", "unshare", "Landlock", "cbom-profile-host"):
+            with self.subTest(needle=needle):
+                self.assertNotIn(needle, page)
 
 
 class SessionExpiryTests(ServerCase):

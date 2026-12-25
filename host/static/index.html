@@ -3,22 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cbom-profile-host</title>
+<title>CBOM profile check</title>
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
 <header>
-  <h1>cbom-profile-host</h1>
-  <p>Runs the tools of <a href="https://github.com/pkic/cbom">pkic/cbom</a>, pinned to a
-     commit, on your own CBOM and shows their output as it is. It adds no rules of its own
-     and no advice. It is not endorsed by, or affiliated with, the PKI Consortium.</p>
+  <h1>CBOM profile check</h1>
+  <div class="tools">
+    <label for="theme">Theme</label>
+    <select id="theme" autocomplete="off">
+      <option value="system">System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+    <button id="logout" type="button" class="secondary" hidden>Log out</button>
+  </div>
 </header>
+
+<nav id="tabs" aria-label="Sections" hidden>
+  <a href="#check">Check</a>
+  <a href="#history">History</a>
+  <a href="#guide">Guide</a>
+  <a href="#account">Account</a>
+</nav>
 
 <main id="main" tabindex="-1">
 <section id="login" aria-labelledby="login-h" hidden>
   <h2 id="login-h">Log in</h2>
+  <p class="lead">Read your own CBOM against the PKI Consortium's published CBOM profiles, with the working group's
+    open-source tools, and get their report as it is. A free beta, by invitation.</p>
   <form id="login-form" class="stack">
     <div class="field">
       <label for="login-name">Name</label>
@@ -32,7 +48,6 @@
     </div>
     <div><button type="submit" class="primary">Log in</button></div>
   </form>
-  <p><a href="/legal">Terms of service, privacy notice and legal notice</a></p>
   <p id="login-error" class="error" role="alert"></p>
 </section>
 
@@ -57,67 +72,28 @@
 </section>
 
 <div id="app" hidden>
-  <div class="bar">
-    <p>Logged in as <strong id="who"></strong></p>
-    <button id="logout" type="button" class="secondary">Log out</button>
-  </div>
-
-  <section aria-labelledby="flow-h">
-    <h2 id="flow-h">What a run does</h2>
-    <figure class="flow">
-      <img src="/static/flow.svg" alt="" width="360" height="640">
-      <figcaption>
-        <ol>
-          <li>You upload a CycloneDX CBOM (1.6, 1.7 or 2.0, JSON) and, if you like, an answers
-              file.</li>
-          <li><code>cdx17_to_20.py</code> converts a 1.6 or 1.7 document to 2.0 (only for 1.x
-              sent without an answers file).</li>
-          <li><code>scanner_to_profile.py</code> reads the CBOM as sent and the answers file,
-              and writes the profile form of the document (only with an answers file). If it
-              refuses the input, the run stops there and its message is shown.</li>
-          <li><code>validate_cbom.py</code> validates the document against the profile.</li>
-          <li><code>evaluate_policy.py</code> evaluates the algorithm transition policy.</li>
-          <li>The run's temporary directory, with your files, is deleted. The history keeps
-              the SHA-256 of the CBOM and of the answers file, the date, the tool commit, the
-              result, each tool's exit status and the counts of findings.</li>
-        </ol>
-        <p class="hint">Each tool runs in the sandbox described below. Steps drawn with a
-           dashed border run only in some cases.</p>
-      </figcaption>
-    </figure>
-  </section>
-
-  <section aria-labelledby="sandbox-h">
-    <h2 id="sandbox-h">Sandbox</h2>
-    <p id="sandbox-line" class="status-line"></p>
-    <dl id="sandbox" class="kv"></dl>
-  </section>
-
-  <section aria-labelledby="tools-h">
-    <h2 id="tools-h">Tools</h2>
-    <dl id="status" class="kv"></dl>
-  </section>
-
+<div id="view-check">
   <section aria-labelledby="run-h">
-    <h2 id="run-h">Run</h2>
-    <form id="run-form" class="stack">
-      <div class="field">
+    <h2 id="run-h">Check a CBOM</h2>
+    <p class="lead">Your files are deleted once they have been read. <a href="#guide">What happens to them</a></p>
+    <form id="run-form" class="files">
+      <div class="field box">
         <label for="cbom-file">CBOM</label>
         <p id="cbom-hint" class="hint">CycloneDX 1.6, 1.7 or 2.0, as JSON.</p>
         <input id="cbom-file" name="cbom" type="file" accept=".json,application/json" required
                aria-describedby="cbom-hint">
       </div>
-      <div class="field">
+      <div class="field box">
         <label for="answers-file">Answers file (optional)</label>
         <p id="answers-note" class="hint"></p>
         <input id="answers-file" name="answers" type="file" accept=".json,application/json"
                aria-describedby="answers-note">
-        <p class="hint">A CBOM from a scanner usually declares no interfaces, and without them the
-          profiles have nothing to assess.</p>
+        <p class="hint">No answers file yet? Choose your CBOM, then start one from it. A CBOM made by a scanner
+          usually needs one: it declares no interfaces, and the profile assesses interfaces.</p>
         <div><button id="answers-start" type="button" class="secondary">Start an answers file from the CBOM</button></div>
         <p id="answers-status" class="hint" role="status"></p>
       </div>
-      <div><button id="run-button" type="submit" class="primary">Run the tools</button></div>
+      <div class="wide"><button id="run-button" type="submit" class="primary">Run the check</button></div>
     </form>
     <p id="run-status" role="status"></p>
     <p id="run-error" class="error" role="alert"></p>
@@ -125,21 +101,31 @@
 
   <section id="report" aria-labelledby="report-h" hidden>
     <h2 id="report-h" tabindex="-1">Report</h2>
-    <dl id="report-head" class="kv"></dl>
     <p id="report-warning" class="error" role="alert" hidden></p>
+    <table id="report-table">
+      <caption>At a glance. <a href="#guide">What the words mean</a></caption>
+      <thead><tr><th scope="col">Step</th><th scope="col">Ended with</th><th scope="col">Counted</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div id="report-findings"></div>
+    <h3>What the tools printed</h3>
+    <p class="hint">Unchanged. Open a step to read or download it.</p>
     <div id="report-steps"></div>
+    <h3>To identify this run</h3>
+    <dl id="report-head" class="kv"></dl>
   </section>
+</div>
 
+<div id="view-history" hidden>
   <section aria-labelledby="history-h">
     <h2 id="history-h" tabindex="-1">History</h2>
     <p id="retention"></p>
-    <p id="history-empty">No runs yet.</p>
-    <table id="history" hidden>
-      <caption class="visually-hidden">Your runs, newest first</caption>
+    <p id="history-empty">No checks yet. <a href="#check">Check a CBOM</a></p>
+    <table id="history-table" hidden>
+      <caption class="visually-hidden">Your checks, newest first</caption>
       <thead>
-        <tr><th scope="col">Date (UTC)</th><th scope="col">SHA-256 of the CBOM</th>
-            <th scope="col">SHA-256 of the answers file</th><th scope="col">Tool commit</th>
-            <th scope="col">Exit status and counts, by tool</th></tr>
+        <tr><th scope="col">Date (UTC)</th><th scope="col">Result</th><th scope="col">Files and rules</th>
+            <th scope="col">Steps</th></tr>
       </thead>
       <tbody></tbody>
     </table>
@@ -155,10 +141,111 @@
     </div>
     <p id="history-status" role="status"></p>
   </section>
+</div>
 
-  <section aria-labelledby="password-h">
-    <h2 id="password-h">Password</h2>
-    <form id="password-form" class="stack">
+<div id="view-guide" hidden>
+  <section aria-labelledby="flow-h">
+    <h2 id="flow-h">What happens to your files</h2>
+    <figure>
+      <ol class="path">
+        <li>
+          <div class="box">
+            <h3>You choose the files</h3>
+            <p>A CycloneDX CBOM and, if you like, an answers file: what only the producer knows about its interfaces.</p>
+          </div>
+        </li>
+        <li>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v18M5 13l7 7 7-7"/></svg>
+          <div class="box sealed">
+            <h3>An isolated run</h3>
+            <p>No network, and no access to other accounts.</p>
+            <ol class="path steps">
+              <li>
+                <div class="box">
+                  <h4>Prepare</h4>
+                  <p>With an answers file, your answers are added. Without one, a 1.6 or 1.7 CBOM is converted to 2.0.</p>
+                </div>
+              </li>
+              <li>
+                <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v18M5 13l7 7 7-7"/></svg>
+                <div class="box">
+                  <h4>Check against the profile</h4>
+                  <p>Does the CBOM state what the profile asks for?</p>
+                </div>
+              </li>
+              <li>
+                <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v18M5 13l7 7 7-7"/></svg>
+                <div class="box">
+                  <h4>Evaluate the algorithm policy</h4>
+                  <p>What status does the policy's schedule give each algorithm today?</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </li>
+        <li>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v18M5 13l7 7 7-7"/></svg>
+          <div class="box">
+            <h3>You get the report</h3>
+            <p>What the tools printed, unchanged. Then the run's folder, with your files and the report, is deleted.</p>
+          </div>
+        </li>
+      </ol>
+      <figcaption class="hint">If a step refuses your files, the run stops there and shows its message.</figcaption>
+    </figure>
+    <p id="sandbox-line" class="status-line"></p>
+  </section>
+
+  <section aria-labelledby="kept-h">
+    <h2 id="kept-h">What is kept</h2>
+    <dl class="kv">
+      <dt>Your CBOM and answers file</dt><dd>Deleted after the run.</dd>
+      <dt>The report</dt><dd>Not kept. Download the parts you need before you leave the page.</dd>
+      <dt>Your history</dt><dd>The SHA-256 of each file, the date, the rules version, the result, and each step's
+        exit status and counts. You can delete it.</dd>
+      <dt>The billing record</dt><dd>The account, the time, the request id, the result and the beta credit it used.
+        No file, SHA-256 or finding. It stays when you delete your history.</dd>
+    </dl>
+  </section>
+
+  <section aria-labelledby="words-h">
+    <h2 id="words-h">The words in a report</h2>
+    <h3>Checking against the profile</h3>
+    <dl class="kv">
+      <dt>Interface</dt><dd>A place where the product uses cryptography, such as a TLS listener or signed tokens.
+        It is not a port: two layers on one port are two interfaces.</dd>
+      <dt>MUST, SHOULD, MAY</dt><dd>How strongly the profile asks for an item. Only a MUST that is not met makes
+        the CBOM not conform.</dd>
+      <dt>Conforms</dt><dd>The CBOM states everything the profile requires. It does not say that the statements are
+        true or that the product is secure.</dd>
+      <dt>Not assessed</dt><dd>The CBOM declares no interfaces, so there was nothing to assess.</dd>
+    </dl>
+    <h3>Evaluating the algorithm policy</h3>
+    <p>The policy is an example by the working group. It applies the schedule of NIST IR 8547 to the algorithms your
+      CBOM names, on the day of the run.</p>
+    <dl class="kv">
+      <dt>acceptable</dt><dd>The schedule does not restrict this algorithm on the day of the run.</dd>
+      <dt>deprecated, disallowed</dt><dd>The schedule gives it this status on the day of the run.</dd>
+      <dt>indeterminate-strength</dt><dd>The name leaves out the key size or curve, and the status depends on it.</dd>
+      <dt>unclassified</dt><dd>The policy's list does not have this name.</dd>
+      <dt>not-fixed-by-product</dt><dd>The CBOM says that the deployment decides the algorithm.</dd>
+      <dt>decided-by-peer</dt><dd>The CBOM says that the other end decides it, or that both ends negotiate it.</dd>
+      <dt>not-applicable</dt><dd>The CBOM says that the interface uses no algorithm for this.</dd>
+    </dl>
+  </section>
+
+  <section aria-labelledby="rules-h">
+    <h2 id="rules-h">Rules and limits</h2>
+    <dl id="status" class="kv"></dl>
+  </section>
+</div>
+
+<div id="view-account" hidden>
+  <section aria-labelledby="account-h">
+    <h2 id="account-h">Account</h2>
+    <p>Logged in as <strong id="who"></strong></p>
+    <h3 id="password-h">Change your password</h3>
+    <form id="password-form" class="stack" aria-labelledby="password-h">
       <input type="text" name="username" autocomplete="username" hidden>
       <div class="field">
         <label for="password-current">Current password</label>
@@ -175,13 +262,19 @@
         <label for="password-again">The new password again</label>
         <input id="password-again" name="again" type="password" autocomplete="new-password" required>
       </div>
-      <div><button type="submit" class="secondary">Change password</button></div>
+      <div><button type="submit" class="primary">Change password</button></div>
     </form>
     <p id="password-status" role="status"></p>
     <p id="password-error" class="error" role="alert"></p>
   </section>
-  <p><a href="/legal">Terms of service, privacy notice and legal notice</a></p>
+</div>
 </div>
 </main>
+
+<footer>
+  <p>Runs the tools of <a href="https://github.com/pkic/cbom">pkic/cbom</a>, adds no rules and gives no advice. Not
+    endorsed by, or affiliated with, the PKI Consortium.</p>
+  <p><a href="/legal">Terms of service, privacy notice and legal notice</a></p>
+</footer>
 </body>
 </html>

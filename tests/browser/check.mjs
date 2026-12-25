@@ -6,13 +6,16 @@
 //
 // It logs in as "tester", runs each fixture (and, with answers, two of
 // scanner_to_profile.py's own: one it converts, one it refuses), deletes the
-// history, and checks
-// at 320, 375 and 1280 px that nothing scrolls sideways, that keyboard focus
-// is visible, and that no Content Security Policy violation is reported (and,
-// as a control, that one is when an inline style is added). Screenshots and
-// results.json go to <shots-dir>. tests/browser/run.sh starts everything.
+// history, and checks that keyboard focus is visible, that no Content Security
+// Policy violation is reported, and, with layout.js, that no text leaves its
+// box, covers another text or an arrow, or has too little contrast: every tab
+// at 320 to 1920 px, in both themes, and with text at twice its size. Each of
+// these checks also has a control: a page broken on purpose, which it must
+// find. Screenshots and results.json go to <shots-dir>. tests/browser/run.sh
+// starts everything.
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const [devPort, base, passwordFile, fixtures, shots, scannerFixtures, inviteLink] = process.argv.slice(2);
 const password = readFileSync(passwordFile, "utf8").trim();
@@ -64,7 +67,21 @@ async function waitFor(expr, ms = 60000) {
 async function viewport(width) {
   await send("Emulation.setDeviceMetricsOverride",
     { width, height: 800, deviceScaleFactor: 1, mobile: width < 500 });
-  await sleep(200);
+  await js(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
+}
+const WIDTHS = [320, 375, 768, 1024, 1280, 1920];
+const layoutJs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "layout.js"), "utf8");
+async function layout(label) {
+  const r = await js(layoutJs);
+  check("no text leaves its box, overlaps or is too faint: " + label, r.texts > 0 && r.found.length === 0,
+        r.found.length ? r.found.slice(0, 6).join("; ") : `${r.texts} texts, ${r.arrows} arrows`);
+}
+async function view(name) {
+  await js(`document.querySelector('#tabs a[href="#${name}"]').click()`);
+  await waitFor(`!document.getElementById("view-${name}").hidden`, 5000);
+}
+async function theme(value) {
+  await js(`(() => { const t = document.getElementById("theme"); t.value = "${value}"; t.dispatchEvent(new Event("change")); })()`);
 }
 async function noHorizontalScroll(label) {
   const r = await js(`(() => { const d = document.documentElement;
@@ -75,6 +92,7 @@ async function noHorizontalScroll(label) {
              }).slice(0, 5).map(e => e.tagName + "#" + e.id + "." + e.className) }; })()`);
   check("no horizontal scroll: " + label, r.sw <= r.cw && r.bw <= r.cw && r.wide.length === 0,
         `scrollWidth ${r.sw}, clientWidth ${r.cw}${r.wide.length ? ", wide: " + r.wide.join(" ") : ""}`);
+  await layout(label);
 }
 async function shot(name) {
   const m = await send("Page.getLayoutMetrics");
@@ -97,6 +115,7 @@ async function tab(shift = false) {
     const b = e.getBoundingClientRect();
     return { tag: e.tagName, id: e.id, text: (e.textContent || "").trim().slice(0, 40),
              inView: b.left >= 0 && b.top >= 0 && b.right <= innerWidth,
+             under: !e.closest("#tabs") && e !== document.body && !document.getElementById("tabs").hidden && b.top < document.getElementById("tabs").getBoundingClientRect().bottom && b.bottom > document.getElementById("tabs").getBoundingClientRect().top,
              outline: s.outlineStyle + " " + s.outlineWidth + " " + s.outlineColor,
              visible: e.matches(":focus-visible") && s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2 }; })()`);
 }
@@ -114,7 +133,12 @@ await send("Page.addScriptToEvaluateOnNewDocument", { source: `
       "report " + r.type + " " + JSON.stringify(r.body)); }, { buffered: true }).observe();
   } catch (e) { window.__csp.push("no ReportingObserver"); }` });
 
+// The CSP reports of every page opened, kept before the next one replaces it.
+const reports = [];
+async function keepReports() { reports.push(...await js(`window.__csp ? window.__csp.splice(0) : []`)); }
+
 async function load() {
+  await keepReports();
   await send("Page.navigate", { url: base + "/" });
   await waitFor(`document.readyState === "complete" && (!document.getElementById("login").hidden || !document.getElementById("app").hidden)`);
 }
@@ -134,7 +158,7 @@ await load();
 // The page puts focus in the name field; Tab goes on from there, leaves the
 // page (BODY) after the last control and comes back to the skip link.
 const focusTrail = [];
-for (let i = 0; i < 6; i++) focusTrail.push(await tab());
+for (let i = 0; i < 7; i++) focusTrail.push(await tab());
 const onPage = focusTrail.filter((f) => f.tag !== "BODY");
 check("keyboard focus is visible on the login page", onPage.every((f) => f.visible),
       onPage.map((f) => f.tag + "#" + f.id + "(" + f.outline + ", " + f.text.slice(0, 12) + ", inView " + f.inView + ")").join(", "));
@@ -145,36 +169,91 @@ check("Tab reaches the skip link, shown in the viewport while focused", skip && 
 await js(`(() => { const f = document.getElementById("login-form");
   f.name.value = "tester"; f.password.value = ${JSON.stringify(password)}; f.requestSubmit(); })()`);
 check("login shows the application", await waitFor(`!document.getElementById("app").hidden`));
-const sandboxLine = await js(`document.getElementById("sandbox-line").textContent`);
-check("the sandbox line says Landlock and its ABI", /Landlock ABI \d+/.test(sandboxLine) && sandboxLine.includes("network namespace"), sandboxLine);
-const sandboxRows = await js(`[...document.querySelectorAll("#sandbox dt")].map(e => e.textContent)`);
-check("the sandbox detail lists what is read, written and denied",
-      ["Network namespace", "Landlock", "The tools can read", "They can write", "Denied", "Not covered"].every((k) => sandboxRows.includes(k)), sandboxRows.join(" | "));
+check("the tabs show, and Check is the one the page opens", await js(`!document.getElementById("tabs").hidden && !document.getElementById("view-check").hidden && document.querySelectorAll("#tabs a[aria-current]").length === 1 && document.querySelector("#tabs a[aria-current]").hash === "#check"`));
+const isolation = await js(`document.getElementById("sandbox-line").textContent`);
+check("the page says the isolation is on", isolation.startsWith("The isolation is on."), isolation);
 const status = await js(`fetch("/api/status").then(r => r.json())`);
-const denied = await js(`[...document.querySelectorAll("#sandbox dd")][4].textContent`);
-check("the page says what Landlock denies", denied.includes("anything outside these paths") &&
-      (status.sandbox.landlock.abi < 4 || denied.includes("TCP bind and connect")), denied.slice(0, 120));
 const answers = await js(`(() => { const a = document.querySelector("#answers-note a");
   return { disabled: document.getElementById("answers-file").disabled, note: document.getElementById("answers-note").textContent, link: a && a.href }; })()`);
 check("the answers input is enabled, and its note links to the format at the pinned commit",
-      !answers.disabled && answers.note.includes(status.limits.answersBytes + " bytes") &&
+      !answers.disabled && answers.note.includes(status.limits.answersBytes / 1024 + " KiB") &&
       answers.link === `https://github.com/pkic/cbom/blob/${status.toolCommit}/docs/methodology/scanner-to-profile.md`,
       JSON.stringify(answers));
-check("the flow image has loaded", await js(`(() => { const i = document.querySelector(".flow img"); return i.complete && i.naturalWidth > 0; })()`));
-check("history starts empty", await js(`document.getElementById("history").hidden && !document.getElementById("history-empty").hidden && document.getElementById("delete-history").disabled`));
-for (const w of [320, 375, 1280]) {
-  await viewport(w);
-  await noHorizontalScroll(`application at ${w}px`);
-  await shot(`02-app-${w}`);
+check("history starts empty", await js(`document.getElementById("history-table").hidden && !document.getElementById("history-empty").hidden && document.getElementById("delete-history").disabled`));
+
+// Every tab at every width in both themes; the tabs stay at the top of a page scrolled to its end.
+for (const mode of ["light", "dark"]) {
+  await theme(mode);
+  for (const w of WIDTHS) {
+    await viewport(w);
+    for (const name of ["check", "history", "guide", "account"]) {
+      await view(name);
+      await noHorizontalScroll(`${name}, ${mode}, at ${w}px`);
+      if (w === 320 || w === 1280) await shot(`02-${name}-${mode}-${w}`);
+      if (name === "guide") {
+        const pinned = await js(`(() => { scrollTo(0, 1e6); const t = document.getElementById("tabs").getBoundingClientRect();
+          const on = document.elementFromPoint(t.left + 30, t.top + 20); const r = { y: scrollY, top: t.top, tab: !!on.closest("#tabs") }; scrollTo(0, 0); return r; })()`);
+        check(`the tabs stay in view on a scrolled page, ${mode}, at ${w}px`, pinned.y > 100 && pinned.top === 0 && pinned.tab, JSON.stringify(pinned));
+      }
+    }
+  }
 }
+// Text at twice its size (WCAG 2.2, 1.4.4).
+await viewport(1280);
+await js(`document.documentElement.style.fontSize = "200%"`);
+for (const name of ["check", "guide"]) { await view(name); await noHorizontalScroll(`${name}, with text at 200%`); }
+await js(`document.documentElement.style.fontSize = ""`);
+
+// The theme: the choice holds after a reload, and "System" follows the system.
+const colours = () => js(`getComputedStyle(document.body).backgroundColor`);
+const dark = await colours();
+await load();
+check("a chosen theme holds after a reload", await colours() === dark && await js(`document.getElementById("theme").value`) === "dark");
+await theme("system");
+const system = {};
+for (const value of ["light", "dark"]) {
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+  system[value] = await colours();
+}
+check("the System theme follows the system, and nothing is stored for it", system.dark === dark && system.light !== dark && await js(`localStorage.length`) === 0, JSON.stringify(system));
+await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+
+// The diagram, and the controls: each kind of fault, made on purpose, is found.
+await view("guide");
+const drawn = await js(layoutJs);
+check("the diagram draws its four arrows, each between two boxes", drawn.arrows === 4 && drawn.found.length === 0, JSON.stringify(drawn));
+check("the page and its diagram name no program file", await js(`!/\\.py\\b|\\/usr\\/|Landlock|unshare/.test(document.getElementById("view-guide").textContent)`));
+for (const [fault, how] of [["overflow", `const e = document.querySelector(".steps p"); e.style.whiteSpace = "nowrap"; return () => e.style.whiteSpace = ""`],
+                            ["overlap", `const e = document.querySelector(".steps p"); e.style.marginTop = "-1.4rem"; return () => e.style.marginTop = ""`],
+                            ["broken", `const e = document.querySelector(".steps h4"); e.style.width = "4ch"; e.style.overflowWrap = "anywhere"; return () => e.style.width = e.style.overflowWrap = ""`],
+                            ["arrow: over a text", `const e = document.querySelector(".steps .arrow"); e.style.top = "1rem"; e.style.left = "2rem"; return () => { e.style.top = e.style.left = ""; }`],
+                            ["arrow: over a box", `const e = document.querySelector(".path > li > .arrow"); e.style.scale = "4"; return () => e.style.scale = ""`],
+                            ["contrast", `const e = document.querySelector(".steps p"); e.style.color = "#9aa"; return () => e.style.color = ""`],
+                            ["sideways", `const e = document.querySelector("#view-guide h2"); e.style.width = "200vw"; return () => e.style.width = ""`]]) {
+  await js(`window.undo = (() => { ${how}; })()`);
+  const broken = await js(layoutJs);
+  await js(`window.undo()`);
+  check(`control: a page with this fault is found: ${fault}`, broken.found.some((f) => f.startsWith(fault)), broken.found.slice(0, 2).join("; "));
+}
+check("control: the page is sound again", (await js(layoutJs)).found.length === 0);
+
+// The tabs by keyboard and by the browser's Back button.
+await js(`document.querySelector('#tabs a[href="#history"]').focus()`);
+await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+const byKey = await waitFor(`!document.getElementById("view-history").hidden && document.getElementById("view-guide").hidden`, 5000);
+await js(`history.back()`);
+check("Enter opens a tab, and Back returns to the one before", byKey && await waitFor(`!document.getElementById("view-guide").hidden`, 5000));
+await view("check");
 
 // 3. A run with each fixture, and one with answers. The first two declare no
 // interface, so the page must say that they were not assessed.
-const notAssessed = "Result: input_rejected.";
-const fixtureRuns = [[join(fixtures, "tls-lab-x25519.cdx-1.7.json"), null, notAssessed, ["cdx17_to_20.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]],
-                     [join(fixtures, "pki-lab-mldsa44.cdx-2.0.json"), null, notAssessed, ["validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]],
+const notAssessed = "The input was refused (not counted).";
+const CONVERT = "Convert to CycloneDX 2.0", ANSWERS = "Add your answers", PROFILE = "Check against the profile", DATA = PROFILE + ", as data", POLICY = "Evaluate the algorithm policy";
+const fixtureRuns = [[join(fixtures, "tls-lab-x25519.cdx-1.7.json"), null, notAssessed, [CONVERT, PROFILE, DATA, POLICY]],
+                     [join(fixtures, "pki-lab-mldsa44.cdx-2.0.json"), null, notAssessed, [PROFILE, DATA, POLICY]],
                      [join(scannerFixtures, "source-scan-1.6.cdx.json"), join(scannerFixtures, "answers-complete.json"), "Done",
-                      ["scanner_to_profile.py", "validate_cbom.py", "validate_cbom.py", "evaluate_policy.py"]]];
+                      [ANSWERS, PROFILE, DATA, POLICY]]];
 let n = 0;
 for (const [path, answersPath, starts, tools] of fixtureRuns) {
   const file = path.split("/").pop() + (answersPath ? " with " + answersPath.split("/").pop() : "");
@@ -186,29 +265,42 @@ for (const [path, answersPath, starts, tools] of fixtureRuns) {
   const done = await waitFor(`document.getElementById("run-status").textContent.startsWith(${JSON.stringify(starts)})`, 120000);
   const warned = await js(`!document.getElementById("report-warning").hidden`);
   check(`a run with ${file} shows the report`, done && warned === (starts === notAssessed), await js(`document.getElementById("run-status").textContent + " " + document.getElementById("run-error").textContent`));
-  const steps = await js(`[...document.querySelectorAll("#report-steps .step h3")].map(h => h.textContent)`);
-  check(`the report has one section per tool (${file})`, JSON.stringify(steps) === JSON.stringify(tools.map((t, i) => (i + 1) + ". " + t)), steps.join(", "));
-  const parts = await js(`[...document.querySelectorAll("#report-steps .step")].map(a => ({
-      args: a.querySelector("dd code") && a.querySelector("dd code").textContent,
-      exit: [...a.querySelectorAll("dt")].filter(d => d.textContent === "Exit status").map(d => d.nextElementSibling.textContent).join(),
-      blocks: [...a.querySelectorAll("h4")].map(h => h.textContent + ": " + (h.nextElementSibling.tagName === "PRE" ? "pre" : h.nextElementSibling.textContent)),
+  const steps = await js(`[...document.querySelectorAll("#report-steps .step summary")].map(h => h.textContent)`);
+  check(`the report has one part per step, in plain words (${file})`, steps.length === tools.length && tools.every((t, i) => new RegExp("^" + (i + 1) + "\\. " + t + ": .+\\(exit \\d\\)$").test(steps[i])), steps.join(" | "));
+  const parts = await js(`[...document.querySelectorAll("#report-steps .step")].map(a => ({ open: a.open,
+      repeat: a.querySelector("p code").textContent, output: !!a.querySelector("pre"),
       scroll: [...a.querySelectorAll("pre")].every(p => ["auto", "auto auto"].includes(getComputedStyle(p).overflow) && p.tabIndex === 0) }))`);
-  check(`each tool shows its arguments, exit status, output and errors (${file})`,
-        parts.every((p) => p.args && p.exit !== "" && p.blocks.length === 2 && p.scroll),
-        JSON.stringify(parts.map((p) => [p.args, "exit " + p.exit, p.blocks.join("; ")])));
+  check(`each step keeps its output, folded, and says how to repeat it (${file})`,
+        parts.every((p) => /^[a-z0-9_]+\.py /.test(p.repeat) && p.scroll && !p.open) && parts.at(-1).output, JSON.stringify(parts));
+  // The two tables hold what the tools counted: as many rows as the failed rows, and as many as the policy's statuses.
+  const tables = await js(`(async () => { const s = (await (await fetch("/api/history")).json()).entries.at(-1).steps;
+    const sum = (key) => Object.values((s.find((x) => x[key]) || {})[key] || {}).reduce((a, b) => a + b, 0);
+    const rows = [...document.querySelectorAll("#report-findings table")].map((t) => t.tBodies[0].rows.length);
+    return { rows, want: [sum("failedRows"), sum("summary")].filter((n) => n), first: document.querySelector("#report-findings tbody tr").textContent }; })()`);
+  check(`the tables have a row for each item not met and each algorithm (${file})`, JSON.stringify(tables.rows) === JSON.stringify(tables.want), JSON.stringify(tables));
+  const glance = await js(`[...document.querySelectorAll("#report-table tbody tr")].map(r => [...r.cells].map(c => c.textContent).join(": "))`);
+  check(`the table at the top has one line per step, with its counts (${file})`, glance.length === tools.length - 1 && glance.some((g) => g.startsWith(PROFILE + ": ") && /not met: MUST \d+, SHOULD \d+, MAY \d+$/.test(g)), glance.join(" | "));
   // The page moves focus once it has reloaded the history.
   check(`focus moves to the report (${file})`, await waitFor(`document.activeElement.id === "report-h"`, 10000));
   // The page reloads the history after it says "Done".
-  await waitFor(`document.querySelectorAll("#history tbody tr").length === ${n}`, 10000);
-  const rows = await js(`document.querySelectorAll("#history tbody tr").length`);
+  await waitFor(`document.querySelectorAll("#history-table tbody tr").length === ${n}`, 10000);
+  const rows = await js(`document.querySelectorAll("#history-table tbody tr").length`);
   check(`history shows ${n} entr${n === 1 ? "y" : "ies"}`, rows === n, rows);
-  const answersCell = await js(`document.querySelector("#history tbody tr td[data-label='SHA-256 of the answers file']").textContent`);
+  const files = await js(`document.querySelector("#history-table tbody tr td[data-label='Files and rules']").textContent`);
   check(`the newest history entry says whether an answers file was sent (${file})`,
-        answersPath ? /^[0-9a-f]{64}$/.test(answersCell) : answersCell === "none sent", answersCell);
+        answersPath ? /Answers [0-9a-f]{12}…[0-9a-f]{64}/.test(files) : files.includes("Answers: none sent"), files);
   for (const w of [320, 375, 1280]) {
     await viewport(w);
-    await noHorizontalScroll(`report and history (${file}) at ${w}px`);
+    await noHorizontalScroll(`report (${file}) at ${w}px`);
     await shot(`03-report-${n}-${w}`);
+    await js(`document.querySelectorAll("#report-steps details").forEach((d) => { d.open = true; })`);
+    await noHorizontalScroll(`report, opened (${file}) at ${w}px`);
+    await js(`document.querySelectorAll("#report-steps details").forEach((d) => { d.open = false; })`);
+    await view("history");
+    await js(`document.querySelectorAll("#history-table details").forEach((d) => { d.open = true; })`);
+    await noHorizontalScroll(`history, opened (${file}) at ${w}px`);
+    if (n === 3) await shot(`03-history-${w}`);
+    await view("check");
   }
 }
 
@@ -254,10 +346,10 @@ await setFile("#answers-file", join(shots, "markup.answers.json"));
 await js(`document.getElementById("report-steps").replaceChildren()`);
 await js(`document.getElementById("run-form").requestSubmit()`);
 await waitFor(`document.getElementById("report-steps").textContent.includes("onerror")`, 20000);
-const markup = await js(`({ shown: document.getElementById("report-steps").textContent.includes("<img src=x onerror="),
+const markup = await js(`({ shown: ["report-steps", "report-findings"].every((id) => document.getElementById(id).textContent.includes("<img src=x onerror=")),
   run: window.ran === undefined, nodes: document.querySelectorAll("#main img[src=x], #main script").length })`);
 check("markup in a CBOM and its answers is shown as text and does not run", markup.shown && markup.run && markup.nodes === 0, JSON.stringify(markup));
-await waitFor(`document.querySelectorAll("#history tbody tr").length === ${n + 1}`, 10000);
+await waitFor(`document.querySelectorAll("#history-table tbody tr").length === ${n + 1}`, 10000);
 n += 1;
 
 // An answers file the converter refuses: its message, as it printed it, and a
@@ -266,9 +358,9 @@ await viewport(1280);
 await setFile("#cbom-file", join(scannerFixtures, "source-scan-1.6.cdx.json"));
 await setFile("#answers-file", join(scannerFixtures, "answers-network-scan.json"));
 await js(`document.getElementById("run-form").requestSubmit()`);
-const refusedShown = await waitFor(`document.getElementById("run-error").textContent.startsWith("scanner_to_profile.py refused the input (exit 2): INPUT: ")`, 120000);
-await waitFor(`document.querySelectorAll("#history tbody tr").length === ${n + 1}`, 10000);
-const refused = await js(`({ error: document.getElementById("run-error").textContent, report: document.getElementById("report").hidden, rows: document.querySelectorAll("#history tbody tr").length })`);
+const refusedShown = await waitFor(`document.getElementById("run-error").textContent.startsWith('The step "Add your answers" refused the input. INPUT: ')`, 120000);
+await waitFor(`document.querySelectorAll("#history-table tbody tr").length === ${n + 1}`, 10000);
+const refused = await js(`({ error: document.getElementById("run-error").textContent, report: document.getElementById("report").hidden, rows: document.querySelectorAll("#history-table tbody tr").length })`);
 check("a refused answers file shows the converter's message, hides the report and adds a history line",
       refusedShown && refused.report && refused.rows === n + 1 && refused.error.includes("matches 0 elements"), JSON.stringify(refused));
 n += 1;
@@ -279,29 +371,33 @@ for (const w of [320, 375, 1280]) {
 }
 
 // Keyboard on the application: walk through it and check every focus ring.
-await viewport(1280);
-await js(`document.getElementById("main").focus()`);
-const trail = [];
-for (let i = 0; i < 40; i++) {
-  const f = await tab();
-  if (f.tag === "BODY") break;  // past the last control
-  trail.push(f);
+for (const name of ["check", "history", "guide", "account"]) {
+  await viewport(name === "guide" ? 320 : 1280);
+  await view(name);
+  await js(`document.getElementById("main").focus()`);
+  const trail = [];
+  for (let i = 0; i < 40; i++) {
+    const f = await tab();
+    if (f.tag === "BODY") break;  // past the last control
+    trail.push(f);
+  }
+  check(`keyboard focus is visible on every control, clear of the fixed tabs: ${name}`, trail.length > 1 && trail.every((f) => f.visible && !f.under),
+        trail.map((f) => f.tag + (f.id ? "#" + f.id : "") + (f.visible ? "" : "(NOT VISIBLE)") + (f.under ? "(UNDER THE TABS)" : "")).join(" "));
 }
-check("keyboard focus is visible on every control of the application", trail.length > 5 && trail.every((f) => f.visible),
-      trail.map((f) => f.tag + (f.id ? "#" + f.id : "") + (f.visible ? "" : "(NOT VISIBLE)")).join(" "));
 
 // 4. Delete the history, with the confirm step.
 await viewport(375);
+await view("history");
 await js(`document.getElementById("delete-history").scrollIntoView(); document.getElementById("delete-history").click()`);
 const confirm = await js(`({ shown: !document.getElementById("delete-confirm").hidden, q: document.getElementById("delete-question").textContent, focus: document.activeElement.id })`);
 check("delete asks first, with the count, and focuses Cancel", confirm.shown && confirm.q.includes(`all ${n} entries`) && confirm.focus === "delete-no", JSON.stringify(confirm));
 await noHorizontalScroll("the confirm step at 375px");
 await shot("05-confirm-375");
 await js(`document.getElementById("delete-no").click()`);
-check("Cancel keeps the history", await js(`document.getElementById("delete-confirm").hidden && document.querySelectorAll("#history tbody tr").length === ${n} && document.activeElement.id === "delete-history"`));
+check("Cancel keeps the history", await js(`document.getElementById("delete-confirm").hidden && document.querySelectorAll("#history-table tbody tr").length === ${n} && document.activeElement.id === "delete-history"`));
 await js(`document.getElementById("delete-history").click()`);
 await js(`document.getElementById("delete-yes").click()`);
-check("Delete removes it", await waitFor(`document.getElementById("history-status").textContent === "Deleted ${n} entries." && document.getElementById("history").hidden`));
+check("Delete removes it", await waitFor(`document.getElementById("history-status").textContent === "Deleted ${n} entries." && document.getElementById("history-table").hidden`));
 const serverSide = await js(`fetch("/api/history").then(r => r.json())`);
 check("the server's history is empty", serverSide.entries && serverSide.entries.length === 0, JSON.stringify(serverSide));
 await shot("06-deleted-375");
@@ -322,6 +418,7 @@ await setPassword("a password of a guest", "a password of a guest");
 await waitFor(`!document.getElementById("app").hidden && document.getElementById("who").textContent === "guest"`);
 check("with one password set, the guest is logged in and the link has left the address",
       await js(`document.getElementById("who").textContent === "guest" && location.hash === ""`));
+await view("account");
 const change = (current, next) => js(`(() => { const f = document.getElementById("password-form"); f.current.value = ${JSON.stringify(current)};
   f.password.value = f.again.value = ${JSON.stringify(next)}; f.requestSubmit(); })()`);
 await change("not the password", "another long password");
@@ -339,8 +436,19 @@ await waitFor(`!document.getElementById("invite").hidden`);
 await setPassword("a password of a guest", "a password of a guest");
 check("the link does not work twice", await waitFor(`document.getElementById("invite-error").textContent.startsWith("this link has been used")`, 10000));
 
+// The legal pages, in both themes; they follow the choice made on the page.
+for (const [path, mode] of [["/legal", "dark"], ["/order", "light"], ["/legal", "light"]]) {
+  await js(`localStorage.setItem("theme", "${mode}")`);
+  await keepReports();
+  await send("Page.navigate", { url: base + path });
+  await waitFor(`location.pathname === "${path}" && document.readyState === "complete"`);
+  check(`${path} follows the chosen theme: ${mode}`, await js(`document.documentElement.dataset.theme`) === mode);
+  for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`${path}, ${mode}, at ${w}px`); }
+}
+
 // 5. CSP: nothing so far, and the check itself works.
-const before = await js(`window.__csp.slice()`);
+await keepReports();
+const before = reports;
 const cspLogs = logs.filter((l) => /Content Security Policy|Refused to/i.test(l));
 check("no CSP violation (event, ReportingObserver or console)", before.length === 0 && cspLogs.length === 0, JSON.stringify(before.concat(cspLogs)));
 await js(`(() => { const s = document.createElement("style"); s.textContent = "body { color: red }"; document.head.append(s); })()`);

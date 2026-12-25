@@ -123,8 +123,8 @@ refuses answers outside them.
 Each pkic/cbom tool is confined with Landlock (see "What the sandbox does and
 does not do" below). The host's kernel must have it enabled, at ABI 3 or later
 (Linux 6.2; distribution kernels may have it backported): `landlock` must be
-listed in `/sys/kernel/security/lsm`, and the page shows the ABI the
-start-up check found. Docker's default seccomp profile allows the three
+listed in `/sys/kernel/security/lsm`, and `/api/status` shows the
+ABI the start-up check found. Docker's default seccomp profile allows the three
 Landlock system calls (`landlock_create_ruleset`, `landlock_add_rule`,
 `landlock_restrict_self`) to any container, so they need no change to it and
 no capability.
@@ -145,10 +145,10 @@ curl -fsSL -o default.json \
 python3 deploy/seccomp.py default.json seccomp-cbom-profile-host.json
 ```
 
-Without it the service starts, the page reports the sandbox as unavailable,
+Without it the service starts, the page reports the isolation as unavailable,
 and every run is refused (HTTP 503). Other things can also refuse user
 namespaces (the kernel setting `user.max_user_namespaces`, an AppArmor or
-SELinux policy); the page says what the start-up check found. The same goes
+SELinux policy); `/api/status` says what the start-up check found. The same goes
 for Landlock: if it is missing, disabled, below ABI 3, or does not hold in
 the start-up check, runs are refused.
 
@@ -416,9 +416,11 @@ tests/browser/run.sh /tmp/shots                # the page in headless Chrome
 
 `tests/browser/run.sh` starts the service on 127.0.0.1 with a throwaway user
 and data, and headless Chrome (Node.js 22 or later, Chrome or Chromium), logs
-in, runs each fixture, deletes the history, and checks at 320, 375 and
-1280 px that nothing scrolls sideways, that keyboard focus is visible and
-that no Content Security Policy violation is reported. It writes screenshots
+in, runs each fixture, deletes the history, and checks every tab at 320 to
+1920 px in both themes: nothing scrolls sideways, no text leaves its box or
+covers another text or an arrow, every text has enough contrast, keyboard
+focus is visible and clear of the fixed tabs, and no Content Security Policy
+violation is reported. It writes screenshots
 and `results.json` to the directory given.
 
 ## What the sandbox does and does not do
@@ -447,7 +449,7 @@ prlimit ... unshare --user --map-root-user --net \
   files only in its own run directory, where nothing can be run. It cannot
   open the users file, the history, the service's code, another run's
   directory or anything in `/proc`, nor link or rename a file into its run
-  directory from elsewhere. The page lists these paths.
+  directory from elsewhere. `/api/status` lists these paths; the page does not.
 - **More from Landlock**, where the kernel has it: TCP bind and connect are
   denied (ABI 4), a second network layer; connecting to an abstract UNIX
   socket, and sending a signal, outside the sandbox are denied (ABI 6) —
