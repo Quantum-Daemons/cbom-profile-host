@@ -351,6 +351,18 @@ document.addEventListener("DOMContentLoaded", () => {
     byId("main").focus();
   });
 
+  byId("password-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const msg = byId("password-error");
+    byId("password-status").textContent = msg.textContent = "";
+    if (f.password.value !== f.again.value) { msg.textContent = "The two passwords differ."; return; }
+    const r = await api("POST", "/api/account/password", { current: f.current.value, new: f.password.value });
+    if (r.status !== 200) { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); return; }
+    f.reset();
+    byId("password-status").textContent = "Changed. Your other sessions have ended.";
+  });
+
   byId("logout").addEventListener("click", async () => {
     await api("POST", "/auth/logout");
     byId("report-steps").replaceChildren();

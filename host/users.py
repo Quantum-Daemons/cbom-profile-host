@@ -28,7 +28,18 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 SCRYPT_DEFAULT = {"n": 2 ** 15, "r": 8, "p": 1}
 DKLEN = 32
 MAXMEM = 128 * 1024 * 1024
-MIN_PASSWORD = 12
+# NIST SP 800-63B-4 section 3.1.1.2: at least 15 characters for a password used alone, no rule on which characters,
+# and the whole password compared with a list of common and expected ones.
+MIN_PASSWORD = 15
+MAX_PASSWORD = 1024
+# shortcut: a short list of common passwords this long, and this service's own names; load a published list of leaked
+# ones when accounts hold more than hashes, dates and counts.
+COMMON = frozenset((
+    "123456789012345", "1234567890123456", "12345678901234567890", "111111111111111", "1111111111111111",
+    "aaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", "abcdefghijklmno", "abcdefghijklmnopqrstuvwxyz", "qwertyuiopasdfgh",
+    "qwertyuiopasdfghjkl", "qwertyuiopasdfghjklzxcvbnm", "1q2w3e4r5t6y7u8i", "1q2w3e4r5t6y7u8i9o0p",
+    "passwordpassword", "password12345678", "correct horse battery staple", "correcthorsebatterystaple",
+    "cbom-profile-host", "cbom-profile.daemons.jp", "https://cbom-profile.daemons.jp"))
 INVITE_SECONDS = 72 * 3600
 # One request at a time turns an invite into a password, so a link works once.
 # shortcut: it does not cover this file's command line, run by hand while the service writes; add a file lock if both
@@ -90,6 +101,24 @@ def save(path, users):
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+
+
+def problem(name, password):
+    """Why password cannot be name's, or None."""
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD:
+        return "a password has at least %d characters" % MIN_PASSWORD
+    if len(password) > MAX_PASSWORD:
+        return "a password has at most %d characters" % MAX_PASSWORD
+    if password.lower() in COMMON or password.lower() == name:
+        return "this password is too easy to guess; several unrelated words make a good one"
+    return None
+
+
+def set_password(path, name, password):
+    with _LOCK:
+        users = load(path)
+        users[name] = hash_password(password)
+        save(path, users)
 
 
 def check(path, name, password):
@@ -160,14 +189,13 @@ def main(argv=None):
         print("/#invite=%s.%s" % (name, invite(path, name)))
         return 0
     first = getpass.getpass("Password for %s: " % name)
-    if len(first) < MIN_PASSWORD:
-        print("a password has at least %d characters" % MIN_PASSWORD, file=sys.stderr)
+    if problem(name, first):
+        print(problem(name, first), file=sys.stderr)
         return 1
     if getpass.getpass("Again: ") != first:
         print("the two passwords differ", file=sys.stderr)
         return 1
-    users[name] = hash_password(first)
-    save(path, users)
+    set_password(path, name, first)
     print("saved %s in %s" % (name, path))
     return 0
 

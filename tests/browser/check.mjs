@@ -322,6 +322,16 @@ await setPassword("a password of a guest", "a password of a guest");
 await waitFor(`!document.getElementById("app").hidden && document.getElementById("who").textContent === "guest"`);
 check("with one password set, the guest is logged in and the link has left the address",
       await js(`document.getElementById("who").textContent === "guest" && location.hash === ""`));
+const change = (current, next) => js(`(() => { const f = document.getElementById("password-form"); f.current.value = ${JSON.stringify(current)};
+  f.password.value = f.again.value = ${JSON.stringify(next)}; f.requestSubmit(); })()`);
+await change("not the password", "another long password");
+check("a wrong current password changes nothing", await waitFor(`document.getElementById("password-error").textContent === "wrong name or password"`, 10000));
+await change("a password of a guest", "another long password");
+check("the current password changes it, and this session goes on",
+      await waitFor(`document.getElementById("password-status").textContent.startsWith("Changed.")`, 10000) &&
+      await js(`fetch("/api/status").then((r) => r.status)`) === 200);
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the password form at ${w}px`); }
+await shot("08-password-1280");
 await js(`document.getElementById("logout").click()`);
 await waitFor(`!document.getElementById("login").hidden`);
 await js(`location.hash = ${JSON.stringify(inviteLink)}`);

@@ -166,6 +166,8 @@ for 72 hours, and lets alice set a password that nobody else sees. Send it to
 alice only. A new invite replaces the earlier one, and also serves for a
 forgotten password: the old one works until the link is used, and then every
 session of that account ends. The file keeps the SHA-256 of the link's token.
+Someone who is logged in can change their password on the page: that ends
+their other sessions and leaves their API tokens, which are revoked one by one.
 
 To set a password yourself instead (it is prompted for, twice):
 
