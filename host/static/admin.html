@@ -62,8 +62,9 @@
     </form>
     <div id="again">
       <h3 id="again-h">Check of the Foreign User List</h3>
-      <p class="hint">Needed again when the holder changes the details.</p>
+      <p class="hint">Needed again when the holder changes the details, also after a move to Japan.</p>
       <form id="again-form" class="stack" aria-labelledby="again-h">
+        <p id="again-about"></p>
         <div class="slot"></div>
         <div><button type="submit" class="secondary">Record the check</button></div>
       </form>
@@ -105,23 +106,7 @@
         <select id="new-country" autocomplete="off" aria-describedby="new-country-hint" required></select></div>
       <div class="field"><label for="new-purpose">What they use the checks for</label>
         <textarea id="new-purpose" rows="3" maxlength="500" required></textarea></div>
-      <fieldset id="check" class="stack box" hidden>
-        <legend>Check of the Foreign User List</legend>
-        <p class="hint">Compare the organization with the newest list at
-          <a href="https://www.meti.go.jp/policy/anpo/law00.html" target="_blank" rel="noopener">METI's page</a> yourself.
-          This page does not look it up.</p>
-        <div class="field"><label for="check-list">Version of the list</label>
-          <input id="check-list" type="text" maxlength="120" autocomplete="off"></div>
-        <div class="field"><label for="check-checker">Checked by</label>
-          <input id="check-checker" type="text" maxlength="120" autocomplete="off"></div>
-        <div class="field"><label for="check-result">Result, and decision</label>
-          <select id="check-result" autocomplete="off">
-            <option value="">Choose one</option>
-            <option value="clear allow">Not on the list: allow</option>
-            <option value="clear deny">Not on the list, but not allowed</option>
-            <option value="listed deny">On the list: not allowed</option>
-          </select></div>
-      </fieldset>
+      <div id="new-check" class="slot" hidden></div>
       <div class="field"><label for="new-name">Account name</label>
         <p id="new-name-hint" class="hint">Used to log in. Suggested from the organization, with a random end so that it
           cannot be guessed.</p>
@@ -134,5 +119,26 @@
   </section>
 </div>
 </main>
+
+<!-- Each form has fields of its own for a check, so that one typed for one organization cannot be recorded for another. -->
+<template id="check">
+      <fieldset class="stack box">
+        <legend>Check of the Foreign User List</legend>
+        <p class="hint">Compare the organization with the newest list at
+          <a href="https://www.meti.go.jp/policy/anpo/law00.html" target="_blank" rel="noopener">METI's page</a> yourself.
+          This page does not look it up.</p>
+        <div class="field"><label data-for="list">Version of the list</label>
+          <input data-id="list" type="text" maxlength="120" autocomplete="off"></div>
+        <div class="field"><label data-for="checker">Checked by</label>
+          <input data-id="checker" type="text" maxlength="120" autocomplete="off"></div>
+        <div class="field"><label data-for="result">Result, and decision</label>
+          <select data-id="result" autocomplete="off">
+            <option value="">Choose one</option>
+            <option value="clear allow">Not on the list: allow</option>
+            <option value="clear deny">Not on the list, but not allowed</option>
+            <option value="listed deny">On the list: not allowed</option>
+          </select></div>
+      </fieldset>
+</template>
 </body>
 </html>

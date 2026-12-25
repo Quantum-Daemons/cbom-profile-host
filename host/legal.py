@@ -5,7 +5,7 @@ not legal advice; the privacy notice is pending review by a professional
 before paid service opens.
 """
 
-TERMS_VERSION = "2026-12-25c"
+TERMS_VERSION = "2026-12-25d"
 SITE = "https://cbom-profile.daemons.jp"
 
 
@@ -26,6 +26,8 @@ No paid orders are accepted and billing is switched off.</p>
 <section aria-labelledby="terms">
 <h2 id="terms">Terms of service</h2>
 <ul>
+<li>What the beta includes may change. If a paid plan opens, we tell each account holder at least 30 days before,
+and nothing is charged unless you order it.</li>
 <li>What is kept after a run: the SHA-256 of the CBOM, and of the answers file and your policy when sent, the UTC date,
 the tool commit, each tool's exit status and the counts read from its output. Uploaded files are deleted
 once the run has been read. Evaluation history can be deleted by the account holder; the billing record

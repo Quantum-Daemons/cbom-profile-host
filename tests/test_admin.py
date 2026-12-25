@@ -8,12 +8,13 @@ import subprocess
 import sys
 import threading
 import unittest
+from unittest import mock
 
 import helpers
-from host import admin, httpd, users
+from host import admin, httpd, tools, users
 
 JP = {"company": "Example KK", "location": "Tokyo", "country": "JP", "purpose": "our own CBOMs", "days": 14}
-CHECK = {"date": "2026-12-25", "listVersion": "2025-09-29", "result": "clear", "checker": "Operator", "decision": "allow"}
+CHECK = {"date": admin.utc_now().date().isoformat(), "listVersion": "2025-09-29", "result": "clear", "checker": "Operator", "decision": "allow"}
 
 
 class AdminCase(helpers.ServerCase):
@@ -128,6 +129,8 @@ class AccountTests(AdminCase):
     def test_outside_japan_it_needs_a_check_and_a_country_the_beta_takes(self):
         bg = dict(JP, name="example-bg", country="BG")
         for body in (bg, dict(bg, screening=dict(CHECK, result="listed")), dict(bg, screening=dict(CHECK, date="today")),
+                     dict(bg, screening=dict(CHECK, date="2099-01-01")), dict(bg, screening=dict(CHECK, listVersion="x" * 121)),
+                     dict(bg, screening=CHECK, company="Exam\u200bple"), dict(bg, screening=CHECK, location="x" * 301),
                      dict(bg, screening=dict(CHECK, checker=" ")), dict(bg, country="CN", screening=CHECK),
                      dict(bg, screening=CHECK, days=15), dict(bg, screening=CHECK, purpose=""), dict(bg, screening=CHECK, name="A b")):
             with self.subTest(body=body):
@@ -139,10 +142,45 @@ class AccountTests(AdminCase):
         self.assertEqual(self.call("GET", "/api/accounts")[1]["listVersion"], "2025-09-29")
         self.admin.accounts.update_profile("example-bg", {"company": "Another"})
         self.assertIsNone(self.account("example-bg")["screening"])
-        self.assertEqual(self.call("POST", "/api/accounts/example-bg/screening", dict(CHECK, decision="deny"))[0], 200)
+        self.assertEqual(self.check("example-bg", decision="deny")[0], 200)
         self.assertEqual(self.account("example-bg")["screening"]["decision"], "deny")
         self.admin.accounts.update_profile("example-bg", {"country": "CN"})
+        self.assertEqual(self.check("example-bg")[0], 422)
+
+    def check(self, name, about=None, **changes):
+        """Record a check of the details that the page shows, or of about."""
+        row = self.account(name)
+        about = about or {k: row[k] for k in admin.DETAILS}
+        return self.call("POST", "/api/accounts/%s/screening" % name, dict(CHECK, about=about, **changes))
+
+    def test_a_check_counts_only_for_the_details_that_were_checked(self):
+        self.call("POST", "/api/accounts", dict(JP, name="example-bg", country="BG", screening=dict(CHECK, decision="deny")))
+        seen = {k: self.account("example-bg")[k] for k in admin.DETAILS}
+        self.admin.accounts.update_profile("example-bg", {"company": "Listed Org"})
+        self.assertEqual(self.check("example-bg", about=seen)[0], 422)
         self.assertEqual(self.call("POST", "/api/accounts/example-bg/screening", CHECK)[0], 422)
+        record = self.admin.accounts.read()["accounts"]["example-bg"]
+        self.assertEqual((record["screening"], len(record["screenings"])), (None, 1))
+        self.assertEqual(self.check("example-bg")[0], 200)
+
+    def test_moving_to_japan_does_not_end_a_refusal(self):
+        made = self.call("POST", "/api/accounts", dict(JP, name="example-bg", country="BG", screening=dict(CHECK, result="listed", decision="deny")))[1]
+        cookie = self.accept(made["link"])[1]
+        self.request("POST", "/api/account/consent", {"version": admin.legal.TERMS_VERSION}, cookie=cookie)
+        self.assertFalse(self.account("example-bg")["usable"])
+        self.assertEqual(self.request("PATCH", "/api/account", {"country": "JP"}, cookie=cookie)[0], 200)
+        row = self.account("example-bg")
+        self.assertEqual((row["usable"], row["needsCheck"]), (False, True))
+        self.request("PATCH", "/api/account", {"location": "Osaka"}, cookie=cookie)
+        self.assertFalse(self.account("example-bg")["usable"])
+        self.assertEqual(self.check("example-bg")[0], 200)
+        self.assertTrue(self.account("example-bg")["usable"])
+
+    def test_nothing_stays_when_the_link_cannot_be_made(self):
+        with mock.patch.object(users, "save", side_effect=OSError(28, "no space")):
+            self.assertEqual(self.call("POST", "/api/accounts", dict(JP, name="example-jp"))[0], 500)
+        self.assertNotIn("example-jp", self.admin.accounts.read()["accounts"])
+        self.assertEqual(self.call("POST", "/api/accounts", dict(JP, name="example-jp"))[0], 200)
 
     def test_a_name_in_use_or_used_before_is_refused(self):
         self.assertEqual(self.call("POST", "/api/accounts", dict(JP, name=helpers.NAME))[0], 422)
@@ -175,6 +213,34 @@ class AccountTests(AdminCase):
         self.assertEqual(self.request("GET", "/api/account", cookie=cookie)[0], 401)
         self.assertIsNone(self.account(helpers.NAME))
         self.assertEqual(self.call("DELETE", "/api/accounts/" + helpers.NAME)[0], 404)
+
+    def test_the_old_session_does_not_come_back_with_a_new_password(self):
+        cookie = self.login()
+        users.remove(self.cfg.users_file, helpers.NAME)
+        users.set_password(self.cfg.users_file, helpers.NAME, "a password made on the command line")
+        self.assertEqual(self.request("GET", "/api/account", cookie=cookie)[0], 401)
+
+    def test_a_run_that_ends_after_the_account_was_closed_leaves_nothing(self):
+        cookie, started, go = self.login(), threading.Event(), threading.Event()
+
+        def pipeline(*_args, **_kwargs):
+            started.set()
+            go.wait(20)
+            return helpers.verdict_steps()
+        answers = []
+        with mock.patch.object(tools, "run_pipeline", side_effect=pipeline):
+            thread = threading.Thread(target=lambda: answers.append(self.request(
+                "POST", "/api/evaluate", {"cbom": helpers.b64(helpers.CBOM_20)}, cookie=cookie,
+                headers={"Idempotency-Key": "one-key"})))
+            thread.start()
+            self.assertTrue(started.wait(20))
+            self.assertEqual(self.call("DELETE", "/api/accounts/" + helpers.NAME)[0], 200)
+            go.set()
+            thread.join(20)
+        self.assertEqual(len(answers), 1)
+        for folder in ("history", "idempotency", "products"):
+            path = os.path.join(self.cfg.data_dir, folder)
+            self.assertEqual([f for f in (os.listdir(path) if os.path.isdir(path) else []) if helpers.NAME in f], [], folder)
 
     def test_a_wrong_shape_is_refused_without_a_stack(self):
         for method, path, body in (("POST", "/api/accounts", {"name": 3}), ("POST", "/api/accounts", {}),

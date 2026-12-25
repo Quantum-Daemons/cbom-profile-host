@@ -41,6 +41,7 @@ import secrets
 import sys
 import tempfile
 import threading
+import unicodedata
 
 from . import users as users_mod
 from .legal import TERMS_VERSION
@@ -58,9 +59,43 @@ WMD_WORDS = ("weapon of mass destruction", "weapons of mass destruction", "wmd",
 def _text(value, limit):
     if not isinstance(value, str) or len(value) > limit:
         raise ValueError("not text within %d characters" % limit)
-    if any(ord(c) < 32 for c in value) and "\n" not in value and "\t" not in value:
-        raise ValueError("control character in text")
+    # An invisible character would also hide a name from a search of the Foreign User List.
+    if any(unicodedata.category(c).startswith("C") for c in value if c not in "\r\n\t"):
+        raise ValueError("the text has an invisible character; type it again without copying")
     return value.strip()
+
+
+def _profile(fields):
+    """The details of an account, checked: some or all of company, location, country and purpose."""
+    limits = {"company": 200, "location": 300, "country": 2, "purpose": 500}
+    if not isinstance(fields, dict) or not fields or set(fields) - set(limits):
+        raise ValueError("send company, location, country or purpose")
+    clean = {k: _text(v, limits[k]) for k, v in fields.items()}
+    if "country" in clean:
+        clean["country"] = clean["country"].upper()
+        if not COUNTRY_RE.match(clean["country"]):
+            raise ValueError("country must be two uppercase letters")
+    return clean
+
+
+def _screening(date, list_version, result, checker, decision):
+    values = {"date": _text(str(date), 40), "listVersion": _text(list_version, 120),
+              "result": _text(result, 40).lower(), "checker": _text(checker, 120),
+              "decision": _text(decision, 40).lower()}
+    if not all(values.values()):
+        raise ValueError("date, listVersion, result, checker and decision are required")
+    return values
+
+
+def _screened(acct, values):
+    acct["screening"] = values
+    # Kept when the details change or the account closes: the evidence that this check was made, and of whom.
+    acct.setdefault("screenings", []).append(dict(values, company=acct["company"], country=acct["country"]))
+
+
+def needs_check(acct):
+    """Outside Japan, and after a move to Japan: the holder states the country, and must not end a refusal by it."""
+    return acct.get("country") not in ("", None, "JP") or bool(acct.get("outside"))
 
 
 def _now_iso():
@@ -207,18 +242,11 @@ class Accounts:
 
     # ---------------------------------------------------- profile and consent
     def update_profile(self, name, fields):
-        allowed = {"company", "location", "country", "purpose"}
-        if not isinstance(fields, dict) or not fields or set(fields) - allowed:
-            raise ValueError("send company, location, country or purpose")
-        limits = {"company": 200, "location": 300, "country": 2, "purpose": 500}
-        clean = {k: _text(v, limits[k]) for k, v in fields.items()}
-        if "country" in clean:
-            clean["country"] = clean["country"].upper()
-            if not COUNTRY_RE.match(clean["country"]):
-                raise ValueError("country must be two uppercase letters")
+        clean = _profile(fields)
 
         def fn(acct, data, now):
             if any(acct.get(k) != v for k, v in clean.items()):
+                acct["outside"] = needs_check(acct)
                 acct["screening"] = None  # it was about the details as they were
             acct.update(clean)
             return []
@@ -253,19 +281,37 @@ class Accounts:
         return {n: rec.get("retentionDays", self.default_retention)
                 for n, rec in data["accounts"].items() if isinstance(rec, dict)}
 
-    def record_screening(self, name, date, list_version, result, checker, decision):
-        values = {"date": _text(str(date), 40), "listVersion": _text(list_version, 120),
-                  "result": _text(result, 40).lower(), "checker": _text(checker, 120),
-                  "decision": _text(decision, 40).lower()}
-        if not all(values.values()):
-            raise ValueError("date, listVersion, result, checker and decision are required")
+    def record_screening(self, name, date, list_version, result, checker, decision, about=None):
+        """about: the details that were checked; refused when the holder has changed them since."""
+        values = _screening(date, list_version, result, checker, decision)
 
         def fn(acct, data, now):
-            acct["screening"] = values
-            # Kept when the details change or the account closes: the evidence that this check was made, and of whom.
-            acct.setdefault("screenings", []).append(dict(values, company=acct["company"], country=acct["country"]))
+            if about is not None and any(acct.get(k) != v for k, v in about.items()):
+                raise ValueError("the details have changed since you opened the account; check them again")
+            _screened(acct, values)
             return []
         return self._change(name, fn)
+
+    def prepare(self, name, fields, screening=None):
+        """A new account with its details and, outside Japan, its check: written at once, or not at all."""
+        clean, values = _profile(fields), screening and _screening(*screening)
+
+        def fn(acct, data, now):
+            acct.update(clean)
+            if values:
+                _screened(acct, values)
+            return []
+        return self._change(name, fn)
+
+    def forget(self, name):
+        """Undo prepare(), when the rest of a new account could not be made."""
+        with self.locked():
+            data = self.read()
+            data["accounts"].pop(name, None)
+            self.write(data)
+
+    def closed(self, name):
+        return bool(self.read()["accounts"].get(name, {}).get("deleted"))
 
     def usable(self, name):
         """(ok, reason) for starting an evaluation."""
@@ -280,12 +326,12 @@ class Accounts:
             return False, "the terms of service are not accepted yet; read them in the Account tab"
         if _has_wmd(rec["purpose"]):
             return False, "purpose is not allowed for this service"
-        if rec["country"] != "JP":
+        if needs_check(rec):
             check = rec.get("screening")
             if not isinstance(check, dict) or not all(
                     check.get(k) for k in ("date", "listVersion", "result", "checker", "decision")):
                 return False, ("no screening record yet: the operator first checks an organization outside "
-                               "Japan against Japan's Foreign User List")
+                               "Japan, or one that has moved to Japan, against Japan's Foreign User List")
             if check.get("result") not in ("clear", "not listed", "not_listed", "no match"):
                 return False, "account matches the foreign user list"
             if check.get("decision") not in ("allow", "allowed"):

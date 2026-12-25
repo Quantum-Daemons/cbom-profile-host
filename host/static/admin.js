@@ -3,7 +3,8 @@
 // The operator's page (host/admin.py). Every value from the server is put on the page with textContent, never as HTML.
 
 const byId = (id) => document.getElementById(id);
-const countries = new Intl.DisplayNames(["en"], { type: "region" });
+const regions = new Intl.DisplayNames(["en"], { type: "region" });
+const countryName = (code) => code ? regions.of(code) : "no country yet";
 let state = null;       // the last answer of GET /api/accounts
 let open = "";          // the name of the account shown in full
 
@@ -93,7 +94,7 @@ function draw() {
     });
     last.append(show1);
     row.append(el("td", a.name, "Account"),
-      el("td", a.company ? a.company + ", " + countries.of(a.country) : "Nothing entered yet", "Organization"),
+      el("td", a.company ? a.company + ", " + countryName(a.country) : "Nothing entered yet", "Organization"),
       el("td", loginText(a), "Log-in"), el("td", checksText(a), "Checks"), last);
     return row;
   }));
@@ -106,15 +107,15 @@ function drawOne() {
   if (!a) return;
   byId("one-h").textContent = "Account " + a.name;
   const s = a.screening;
-  const facts = [["Organization", a.company || "Nothing entered yet"], ["Place", [a.location, a.country && countries.of(a.country)].filter(Boolean).join(", ")],
+  const facts = [["Organization", a.company || "Nothing entered yet"], ["Place", [a.location, countryName(a.country)].filter(Boolean).join(", ")],
     ["Use", a.purpose], ["Log-in", loginText(a)], ["Can run a check", a.usable ? "Yes" : "No: " + a.reason],
     ["Terms " + state.termsVersion, a.termsAccepted ? "Accepted on " + a.termsAccepted.slice(0, 10) : "Not accepted yet; only the holder can"],
-    ["Foreign User List", a.country === "JP" ? "Not needed in Japan" : s ? `${s.result}, ${s.decision} (${s.date}, list ${s.listVersion}, by ${s.checker})` : "No check yet for these details"],
+    ["Foreign User List", !a.needsCheck ? "Not needed" : s ? `${s.result}, ${s.decision} (${s.date}, list ${s.listVersion}, by ${s.checker})` : "No check yet for these details"],
     ["Checks", checksText(a)]];
   byId("one-facts").replaceChildren(...facts.filter(([, v]) => v).flatMap(([k, v]) => [el("dt", k), el("dd", v)]));
-  byId("again").hidden = a.country === "JP" || !a.country;
-  if (!byId("again").hidden) byId("again-form").querySelector(".slot").replaceChildren(byId("check"));
-  placeCheck();
+  byId("again").hidden = !a.needsCheck;
+  byId("again-about").textContent = `For ${a.company}, ${a.location}, ${countryName(a.country)}.`;
+  byId("again-form").querySelector(".slot").replaceChildren(checkFields("again-check-"));
   byId("tokens").hidden = a.tokens.length === 0;
   byId("tokens").tBodies[0].replaceChildren(...a.tokens.map((t) => {
     const row = el("tr"), last = el("td", undefined, "Action");
@@ -127,29 +128,34 @@ function drawOne() {
   }));
 }
 
-// The one set of fields for a check stands in the form that needs it: a new account outside Japan, else the open one.
-function placeCheck() {
-  const country = byId("new-country").value, box = byId("check");
-  const isNew = country !== "" && country !== "JP";
-  if (isNew) byId("new-name").closest(".field").before(box);
-  else if (!byId("again").hidden && !byId("one").hidden) byId("again-form").querySelector(".slot").replaceChildren(box);
-  box.hidden = !isNew && (byId("one").hidden || byId("again").hidden);
+// Empty fields for a check, for the form with this prefix; the list's version and the checker stay from the last one.
+function checkFields(prefix) {
+  const box = byId("check").content.firstElementChild.cloneNode(true);
+  for (const e of box.querySelectorAll("[data-id]")) e.id = prefix + e.dataset.id;
+  for (const e of box.querySelectorAll("[data-for]")) e.htmlFor = prefix + e.dataset.for;
+  box.querySelector(`#${prefix}list`).value = state.listVersion;
+  box.querySelector(`#${prefix}checker`).value = state.checker;
+  return box;
 }
 
-function readCheck() {
-  const [result, decision] = byId("check-result").value.split(" ");
+function placeNewCheck() {
+  const country = byId("new-country").value, slot = byId("new-check");
+  slot.hidden = country === "" || country === "JP";
+  slot.replaceChildren(...(slot.hidden ? [] : [checkFields("new-check-")]));
+}
+
+function readCheck(prefix) {
+  const [result, decision] = byId(prefix + "result").value.split(" ");
   const now = new Date();
   const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-  return { date, listVersion: byId("check-list").value, checker: byId("check-checker").value, result, decision };
+  return { date, listVersion: byId(prefix + "list").value, checker: byId(prefix + "checker").value, result, decision };
 }
 
 async function load() {
   state = await call("GET", "/api/accounts");
   if (byId("new-country").options.length === 0) {
-    byId("new-country").append(...[["", "Choose one"], ...state.countries.map((c) => [c, countries.of(c)])
+    byId("new-country").append(...[["", "Choose one"], ...state.countries.map((c) => [c, countryName(c)])
       .sort((x, y) => x[1].localeCompare(y[1], "en"))].map(([v, t]) => { const o = el("option", t); o.value = v; return o; }));
-    byId("check-list").value = state.listVersion;
-    byId("check-checker").value = state.checker;
   }
   draw();
 }
@@ -166,13 +172,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     const v = (id) => byId("new-" + id).value;
     const body = { name: v("name"), company: v("company"), location: v("location"), country: v("country"),
       purpose: v("purpose"), days: Number(v("days")) };
-    if (body.country !== "JP") body.screening = readCheck();
+    if (body.country !== "JP") body.screening = readCheck("new-check-");
     const made = await call("POST", "/api/accounts", body);
     form.reset();
-    if (body.screening) {
-      byId("check-list").value = body.screening.listVersion;
-      byId("check-checker").value = body.screening.checker;
-    }
+    placeNewCheck();
     open = made.name;
     await load();
     showLink(made);
@@ -183,8 +186,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     showLink(made);
   });
   onSubmit("again-form", async () => {
-    await call("POST", `/api/accounts/${open}/screening`, readCheck());
-    await load();
+    const a = state.accounts.find((x) => x.name === open);
+    const about = { company: a.company, location: a.location, country: a.country, purpose: a.purpose };
+    try {
+      await call("POST", `/api/accounts/${open}/screening`, { ...readCheck("again-check-"), about });
+    } finally {
+      await load();     // what the holder may have changed meanwhile
+    }
   });
   onSubmit("token-form", async (form) => {
     const made = await call("POST", `/api/accounts/${open}/tokens`, { label: byId("token-label").value });
@@ -200,7 +208,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     open = "";
     await load();
   });
-  byId("new-country").addEventListener("change", placeCheck);
+  byId("new-country").addEventListener("change", placeNewCheck);
   byId("new-company").addEventListener("change", () => {
     const word = (byId("new-company").value.toLowerCase().match(/[a-z0-9]+/) || ["account"])[0].slice(0, 20);
     const end = [...crypto.getRandomValues(new Uint8Array(4))].map((n) => "abcdefghjkmnpqrstuvwxyz23456789"[n % 31]).join("");

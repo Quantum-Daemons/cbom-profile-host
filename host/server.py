@@ -154,10 +154,16 @@ def close_account(name, cfg, accounts, history, products, idempotency_):
     """Delete all of an account but its billing record and the evidence of its
     export-control checks. Returns how many history rows went."""
     accounts.close(name)
+    users.remove(cfg.users_file, name)
+    return forget_account(name, history, products, idempotency_)
+
+
+def forget_account(name, history, products, idempotency_):
+    """Also run at the end of an evaluation that was going on when its account
+    was closed, here or on the operator's page: it wrote after the deletion."""
     deleted = history.delete(name)
     products.delete_account(name)
-    idempotency_.forget_findings(name)
-    users.remove(cfg.users_file, name)
+    idempotency_.delete(name)
     return deleted
 
 
@@ -273,6 +279,7 @@ class App:
         self.toolset = toolset
         self.sandbox = sandbox
         self.sessions = Sessions(cfg.session_idle_seconds, cfg.session_max_seconds, clock)
+        self.marks = {}     # name -> users.mark() at the last login
         self.throttle = Throttle(clock=clock)
         self.history = history_mod.History(cfg.data_dir, cfg.retention_days)
         self.queue = RunQueue(cfg.max_parallel_runs, cfg.max_runs_per_account,
@@ -622,8 +629,8 @@ class App:
             found = self.accounts.token_account(value.strip())
             return Auth(found[0], "token", found[1]) if found else None
         name = self.sessions.get(self._token(environ))
-        if name and name not in users.load(self.cfg.users_file):
-            self.sessions.drop_account(name)    # the operator removed the account
+        if name and self.marks.get(name) != users.mark(self.cfg.users_file, name):
+            self.sessions.drop_account(name)    # the operator removed the account, or its password changed
             return None
         return Auth(name, "session") if name else None
 
@@ -695,6 +702,7 @@ class App:
     def _logged_in(self, name):
         self.throttle.succeeded(name)
         self.accounts.ensure(name)
+        self.marks[name] = users.mark(self.cfg.users_file, name)
         token = self.sessions.create(name)
         return _json(200, {"name": name},
                      [("Set-Cookie", self._cookie(token, self.cfg.session_max_seconds))])
@@ -857,6 +865,8 @@ class App:
         finally:
             if key is not None:
                 self.idempotency.finish(auth.name, key)  # lets the key go, if still held
+            if self.accounts.closed(auth.name):
+                forget_account(auth.name, self.history, self.products, self.idempotency)
 
     def wait_runs(self, timeout=None):
         return self.queue.wait_idle(timeout if timeout is not None else 0)

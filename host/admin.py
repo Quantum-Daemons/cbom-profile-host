@@ -15,8 +15,9 @@ At the start it prints a link with a key. The page exchanges the key, once,
 for a session token that it sends as a Bearer token with each request, so a
 page of another site cannot use the session, as it could a cookie.
 
-It changes the same files as the service, under the same locks. A link or an
-API token it makes is shown once; the files keep its SHA-256.
+It changes the same files as the service; accounts, users and the ledger have
+a lock that both take. A link or an API token it makes is shown once; the
+files keep its SHA-256.
 """
 
 import datetime
@@ -108,7 +109,9 @@ class Admin:
         if (method, path) == ("GET", "/api/accounts"):
             return _json(200, self.overview())
         if (method, path) == ("POST", "/api/accounts"):
-            return _json(200, self.create(read_json(environ, 16384)))
+            body = read_json(environ, 16384)
+            with self.lock:
+                return _json(200, self.create(body))
         if (method, path) == ("POST", "/api/end"):
             self.stop_event.set()
             return _json(200, {"ended": True})
@@ -155,7 +158,7 @@ class Admin:
                 "password": "scrypt" in records[name],
                 "inviteEnds": invited["expires"] if invited and invited["expires"] > now else None,
                 "termsAccepted": acct.get("consentedAt") if acct.get("termsVersion") == legal.TERMS_VERSION else None,
-                "screening": acct.get("screening"), "usable": ok, "reason": why,
+                "needsCheck": accounts_mod.needs_check(acct), "screening": acct.get("screening"), "usable": ok, "reason": why,
                 "checks": len(entries), "lastCheck": max((e.get("date") or "" for e in entries), default=""),
                 "tokens": self.accounts.tokens_list(name)})
         return {"accounts": rows, "countries": sorted(COUNTRIES), "termsVersion": legal.TERMS_VERSION,
@@ -174,13 +177,13 @@ class Admin:
         if details["country"] not in COUNTRIES:
             raise ValueError("the beta takes organizations in Japan and in the countries of Appended Table 3 of the "
                              "Export Trade Control Order; %s is neither" % details["country"])
-        days, check = _days(body.get("days")), body.get("screening")
-        if details["country"] != "JP":
-            check = _screening(check)
-        self.accounts.update_profile(name, details)
-        if details["country"] != "JP":
-            self.accounts.record_screening(name, *check)
-        return self.invite(name, days)
+        days = _days(body.get("days"))
+        self.accounts.prepare(name, details, self.check(body.get("screening")) if details["country"] != "JP" else None)
+        try:
+            return self.invite(name, days)
+        except BaseException:
+            self.accounts.forget(name)
+            raise
 
     def invite(self, name, days):
         days = _days(days)
@@ -189,10 +192,27 @@ class Admin:
         return {"name": name, "link": "%s/#invite=%s.%s" % (legal.SITE, name, token), "ends": ends.date().isoformat()}
 
     def screen(self, name, body):
-        check = _screening(body)
-        if self.accounts.read()["accounts"].get(name, {}).get("country") not in COUNTRIES and check[4] == "allow":
+        """A check of the details that the operator saw, which the page sends along."""
+        check, about = self.check(body), body.get("about")
+        if not (isinstance(about, dict) and set(about) == set(DETAILS)):
+            raise ValueError("send the details that were checked")
+        if about["country"] not in COUNTRIES and check[4] == "allow":
             raise ValueError("the beta does not take this country")
-        self.accounts.record_screening(name, *check)
+        self.accounts.record_screening(name, *check, about=about)
+
+    def check(self, body):
+        """The five fields of a check of the Foreign User List, in record_screening's order."""
+        values = [body.get(k) for k in SCREENING] if isinstance(body, dict) else []
+        if not (len(values) == 5 and all(isinstance(v, str) and v.strip() for v in values)
+                and values[2] in ("clear", "listed") and values[4] in ("allow", "deny")):
+            raise ValueError("an organization outside Japan needs a check of the Foreign User List: its date, the "
+                             "list's version, the result, who checked, and the decision")
+        if values[2] == "listed" and values[4] == "allow":
+            raise ValueError("an organization on the list is not allowed")
+        today = self.wall().date()
+        if values[0] not in [(today + datetime.timedelta(days=n)).isoformat() for n in (-1, 0, 1)]:
+            raise ValueError("a check is recorded on the day it is made")
+        return values
 
 
 def _same(given, kept):
@@ -203,19 +223,6 @@ def _days(value):
     if not (type(value) is int and 1 <= value <= users.INVITE_DAYS_MAX):
         raise ValueError("a link lasts 1 to %d days" % users.INVITE_DAYS_MAX)
     return value
-
-
-def _screening(body):
-    """The five fields of a check of the Foreign User List, in record_screening's order."""
-    values = [body.get(k) for k in SCREENING] if isinstance(body, dict) else []
-    if not (len(values) == 5 and all(isinstance(v, str) and v.strip() for v in values)
-            and values[2] in ("clear", "listed") and values[4] in ("allow", "deny")):
-        raise ValueError("an organization outside Japan needs a check of the Foreign User List: its date, the list's "
-                         "version, the result, who checked, and the decision")
-    if values[2] == "listed" and values[4] == "allow":
-        raise ValueError("an organization on the list is not allowed")
-    datetime.date.fromisoformat(values[0])
-    return values
 
 
 def main():

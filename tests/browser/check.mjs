@@ -579,10 +579,10 @@ const sendForm = (id) => js(`document.getElementById("${id}").requestSubmit()`);
 const operatorError = `document.getElementById("error").textContent`;
 await enter("new-company", "Example EOOD"); await enter("new-location", "Sofia"); await enter("new-purpose", "Checking the CBOMs of our own product before each release");
 await enter("new-country", "BG");
-check("a country outside Japan asks for the check of the list", await js(`!document.getElementById("check").hidden && document.getElementById("new-form").contains(document.getElementById("check"))`));
+check("a country outside Japan asks for the check of the list", await js(`!!document.getElementById("new-check-result") && !document.getElementById("again-check-result")`));
 await sendForm("new-form");
 check("without the check no account is made", await waitFor(`${operatorError}.includes("Foreign User List")`, 5000));
-await enter("check-list", "2025-09-29"); await enter("check-checker", "Operator"); await enter("check-result", "clear allow");
+await enter("new-check-list", "2025-09-29"); await enter("new-check-checker", "Operator"); await enter("new-check-result", "clear allow");
 for (const mode of ["light", "dark"]) {
   await theme(mode);
   for (const w of WIDTHS) { await viewport(w); await noHorizontalScroll(`the operator's page, ${mode}, a new account, at ${w}px`); }
@@ -599,6 +599,10 @@ for (const mode of ["light", "dark"]) {
   }
 }
 const madeLink = (await js(`document.getElementById("made-text").value`)).match(/#invite=\S+/)[0];
+check("the open account's check starts empty, with the list's version and the checker of the last one", await js(`document.getElementById("again-check-result").value === "" && document.getElementById("again-check-list").value === "2025-09-29" && document.getElementById("again-check-checker").value === "Operator" && document.getElementById("new-check").hidden`));
+await enter("new-country", "FR"); await enter("new-check-result", "listed deny"); await sendForm("again-form");
+check("a check typed for a new account is not recorded for the open one", await waitFor(`${operatorError}.includes("needs a check")`, 5000) && await js(`document.getElementById("one-facts").textContent.includes("clear, allow")`));
+await enter("new-country", "");
 await js(`document.getElementById("made-done").click()`);
 check("hiding it removes the link from the page", await js(`document.getElementById("made").hidden && !document.documentElement.outerHTML.includes("#invite=") && document.getElementById("made-text").value === ""`));
 await enter("token-label", "ci"); await sendForm("token-form");

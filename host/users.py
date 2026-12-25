@@ -136,6 +136,11 @@ def set_password(path, name, password):
         save(path, users)
 
 
+def mark(path, name):
+    """What changes whenever the password does; None without a password."""
+    return load(path).get(name, {}).get("scrypt", {}).get("salt")
+
+
 def remove(path, name):
     """False when there was no such user."""
     with locked(path):
