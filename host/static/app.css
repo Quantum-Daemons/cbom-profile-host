@@ -23,6 +23,7 @@
 :root[data-theme=dark] { color-scheme: dark; }
 
 *, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }  /* also where a class sets display */
 
 /* What is scrolled to, or focused, stays clear of the fixed tabs. */
 html { scroll-padding-top: calc(var(--tabs-height) + 1rem); }
