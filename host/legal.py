@@ -5,7 +5,7 @@ not legal advice; the privacy notice is pending review by a professional
 before paid service opens.
 """
 
-TERMS_VERSION = "2026-12-25"
+TERMS_VERSION = "2026-12-25b"
 
 
 def legal_html():
@@ -49,15 +49,40 @@ against Japan's Foreign User List is recorded.</li>
 </section>
 
 <section aria-labelledby="privacy">
-<h2 id="privacy">Privacy notice (draft; review by a professional is pending)</h2>
-<p>We keep the account name, company and contact details you give, consent version and time, plan and
-credit balance, product names you create, evaluation history (SHA-256, date, tool commit, exit statuses
-and counts) and the billing record (account, UTC time, random evaluation id, result type and credits used).
-We do not keep the CBOM or answers content after a run. Your browser keeps a session cookie while you are logged
-in and, if you choose a light or dark theme, that choice, which it does not send to us. We do not sell personal data or send it to third
-parties; it is hosted on the operator's server and may be disclosed where law requires it. You can delete
-evaluation history row by row, export it, shorten retention, revoke API tokens and close the account;
-the billing record remains as described above.</p>
+<h2 id="privacy">Privacy notice</h2>
+<p>Quantum Daemons, a sole proprietorship in Japan (Amon Koike), runs this service and decides how these data are
+used. Contact: the address on <a href="https://quantum.daemons.jp/#contact">quantum.daemons.jp</a>.</p>
+<h3>What we keep, and why</h3>
+<ul>
+<li>Your account: the name you log in with, a scrypt hash of your password, the organization, place, country and
+purpose, the version of the terms you accepted and when, your API tokens' labels and SHA-256, and the names of any
+products you create. They let you log in and run checks. If we made the account for you, we filled in the details
+from what you or your organization publish: correct them in the Account tab.</li>
+<li>For an organization outside Japan, the date and the result of our check against Japan's Foreign User List, which
+we make for export control.</li>
+<li>Your history: for each check, the SHA-256 of the files you sent, the date, the tool commit, the exit statuses, the
+counts and the result. It is there for you; you decide how long it is kept, up to 365 days.</li>
+<li>The billing record: for each check, the account, the time, a random id, the result, the credit it used, any
+Idempotency-Key you sent and the id of the API token used. It holds no CBOM, answers file, SHA-256 or finding. It
+stays when you delete your history or close the account, for our accounts.</li>
+<li>When you close the account, your login, details, history and tokens are deleted. For an organization outside Japan
+its name, its country and the record of our check stay, as evidence of that check.</li>
+</ul>
+<h3>What we do not keep</h3>
+<ul>
+<li>The content of the CBOM and the answers file: both are deleted once the tools have read them.</li>
+<li>A record of who visits: the service logs a request's method, path and status, not your IP address, and the web
+server in front of it keeps no access log. An error entry of that server can contain an address.</li>
+</ul>
+<p>Your browser keeps a session cookie while you are logged in and, if you choose a light or dark theme, that choice,
+which it does not send to us.</p>
+<h3>Who else sees it</h3>
+<p>The service runs on a server we rent from a hosting company in Japan. We do not sell personal data, use it for
+advertising, load third-party analytics or pass it on, unless the law requires us to.</p>
+<h3>Your choices</h3>
+<p>On the page you can correct your details, delete history entries, download the history, shorten how long it is
+kept, revoke tokens and close the account. To ask what we hold about you, or to have it corrected or deleted, write
+to the contact above; we answer within 30 days.</p>
 </section>
 
 <section aria-labelledby="tokusho">
@@ -73,7 +98,7 @@ this service does not take card details.</dd>
 applies in the free beta.</dd>
 <dt>Invoices</dt><dd>FastSpring handles receipts and any invoices for its sales; this service does not
 issue invoices and shows no tax registration number. Nothing here is a tax invoice issued by the operator.</dd>
-<dt>Contact</dt><dd>Use the contact channel given with the invitation.</dd>
+<dt>Contact</dt><dd>The address on <a href="https://quantum.daemons.jp/#contact">quantum.daemons.jp</a>.</dd>
 </dl>
 <p>Ordering is not open on this site; the order page states the same and links here.</p>
 </section>

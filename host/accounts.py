@@ -2,6 +2,7 @@
 and API tokens for CI uploads. Its command line, for the owner:
 
     python -m host.accounts show [<name>]
+    python -m host.accounts details <name> <organization> <place> <country> <purpose>
     python -m host.accounts screen <name> <date> <listVersion> <clear|listed> <checker> <allow|deny>
     python -m host.accounts plan <name> <plan> <monthly-allowance>
     python -m host.accounts plan <name> --none
@@ -290,19 +291,17 @@ class Accounts:
         return True, None
 
     def close(self, name):
-        def fn(acct, data, now):
-            acct["active"] = False
-            acct["deleted"] = True
-            acct["deletedAt"] = iso(now)
-            acct["tokens"] = []
-            return [{"kind": "link", "fastspringAccount": "", "action": "close", "source": "account"}]
-        # link line requires fastspringAccount non-empty? ledger allows empty string; better no ledger line
+        """Close the account and forget its details. For an organization outside Japan its name, its country and the
+        check of the Foreign User List stay: they are the evidence that the check was made."""
         with self.locked():
             data = self.read()
             now = self.clock()
             acct = data["accounts"].setdefault(name, new_account(0, self.default_retention))
             acct["active"], acct["deleted"], acct["deletedAt"] = False, True, iso(now)
             acct["tokens"] = []
+            acct["location"] = acct["purpose"] = ""
+            if not acct.get("screening"):
+                acct["company"] = acct["country"] = ""
             self.write(data)
             return dict(acct)
 
@@ -661,6 +660,9 @@ def main(argv=None):
                 print("%s  %s  %s" % (t["id"], t["created"], t["label"]))
         elif argv[:2] == ["token", "revoke"] and len(argv) == 4:
             accounts.revoke_token(argv[2], argv[3])
+        elif argv[:1] == ["details"] and len(argv) == 6:
+            # For an invited user, to check and correct on the page; the consent is theirs alone.
+            accounts.update_profile(argv[1], dict(zip(("company", "location", "country", "purpose"), argv[2:])))
         elif argv[:1] == ["screen"] and len(argv) == 7:
             accounts.record_screening(argv[1], argv[2], argv[3], argv[4], argv[5], argv[6])
             print("screening recorded for %s: %s" % (argv[1], accounts.read()["accounts"][argv[1]]["screening"]))

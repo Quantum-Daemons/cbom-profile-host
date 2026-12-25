@@ -162,12 +162,22 @@ docker exec cbom-profile-host python -I -m host.users invite alice
 ```
 
 It prints what to append to the service's address: a link that works once,
-for 72 hours, and lets alice set a password that nobody else sees. Send it to
+for 3 days (`invite alice 14` for up to 14), and lets alice set a password that nobody else sees. Send it to
 alice only. A new invite replaces the earlier one, and also serves for a
 forgotten password: the old one works until the link is used, and then every
 session of that account ends. The file keeps the SHA-256 of the link's token.
 Someone who is logged in can change their password on the page: that ends
 their other sessions and leaves their API tokens, which are revoked one by one.
+
+To have an account ready when its owner opens the link, give the details you
+already know and, for an organization outside Japan, record the check of the
+Foreign User List. Both stand if the owner leaves the details as they are;
+accepting the terms is the owner's alone:
+
+```sh
+docker exec cbom-profile-host python -I -m host.accounts details alice "Example GmbH" Berlin DE "to check our own CBOMs"
+docker exec cbom-profile-host python -I -m host.accounts screen alice 2027-01-05 "<list version>" clear <checker> allow
+```
 
 To set a password yourself instead (it is prompted for, twice):
 

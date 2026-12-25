@@ -1,6 +1,8 @@
 """Invited users: a JSON file of scrypt password hashes, and its command line.
 
-    python -m host.users invite <name>   print a one-time link to set a password with
+    python -m host.users invite <name> [days]
+                                         print a one-time link to set a password with,
+                                         good for 3 days, or for 1 to 14
     python -m host.users add <name>      prompt for a password and add or replace
     python -m host.users remove <name>
     python -m host.users list
@@ -40,7 +42,7 @@ COMMON = frozenset((
     "qwertyuiopasdfghjkl", "qwertyuiopasdfghjklzxcvbnm", "1q2w3e4r5t6y7u8i", "1q2w3e4r5t6y7u8i9o0p",
     "passwordpassword", "password12345678", "correct horse battery staple", "correcthorsebatterystaple",
     "cbom-profile-host", "cbom-profile.daemons.jp", "https://cbom-profile.daemons.jp"))
-INVITE_SECONDS = 72 * 3600
+INVITE_DAYS, INVITE_DAYS_MAX = 3, 14
 # One request at a time turns an invite into a password, so a link works once.
 # shortcut: it does not cover this file's command line, run by hand while the service writes; add a file lock if both
 # become routine.
@@ -135,13 +137,13 @@ def _token_hash(token):
     return hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
 
 
-def invite(path, name, now=None):
+def invite(path, name, now=None, days=INVITE_DAYS):
     """A new token for name, replacing any earlier one. A password the name already has works until the token is used."""
     now = time.time() if now is None else now
     token = secrets.token_urlsafe(32)
     users = load(path)
     users[name] = {**users.get(name, {}),
-                   "invite": {"sha256": _token_hash(token), "expires": int(now) + INVITE_SECONDS}}
+                   "invite": {"sha256": _token_hash(token), "expires": int(now) + days * 86400}}
     save(path, users)
     return token
 
@@ -169,6 +171,9 @@ def main(argv=None):
         for name in sorted(load(path)):
             print(name)
         return 0
+    days = INVITE_DAYS
+    if len(argv) == 3 and argv[0] == "invite" and argv[2].isdecimal() and 1 <= int(argv[2]) <= INVITE_DAYS_MAX:
+        days = int(argv.pop())
     if len(argv) != 2 or argv[0] not in ("invite", "add", "remove"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
@@ -184,9 +189,9 @@ def main(argv=None):
         save(path, users)
         return 0
     if command == "invite":
-        print("Append this to the service's address, and send it to %s only. It works once, for %d hours:"
-              % (name, INVITE_SECONDS // 3600))
-        print("/#invite=%s.%s" % (name, invite(path, name)))
+        print("Append this to the service's address, and send it to %s only. It works once, for %d days:"
+              % (name, days))
+        print("/#invite=%s.%s" % (name, invite(path, name, days=days)))
         return 0
     first = getpass.getpass("Password for %s: " % name)
     if problem(name, first):
