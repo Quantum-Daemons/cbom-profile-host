@@ -66,7 +66,7 @@ counts and the result. It is there for you; you decide how long it is kept, up t
 Idempotency-Key you sent and the id of the API token used. It holds no CBOM, answers file, SHA-256 or finding. It
 stays when you delete your history or close the account, for our accounts.</li>
 <li>When you close the account, your login, details, history and tokens are deleted. For an organization outside Japan
-its name, its country and the record of our check stay, as evidence of that check.</li>
+each record of our check stays, with the name and country it was about, as evidence of that check.</li>
 </ul>
 <h3>What we do not keep</h3>
 <ul>

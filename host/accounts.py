@@ -262,6 +262,8 @@ class Accounts:
 
         def fn(acct, data, now):
             acct["screening"] = values
+            # Kept when the details change or the account closes: the evidence that this check was made, and of whom.
+            acct.setdefault("screenings", []).append(dict(values, company=acct["company"], country=acct["country"]))
             return []
         return self._change(name, fn)
 
@@ -291,17 +293,16 @@ class Accounts:
         return True, None
 
     def close(self, name):
-        """Close the account and forget its details. For an organization outside Japan its name, its country and the
-        check of the Foreign User List stay: they are the evidence that the check was made."""
+        """Close the account and forget its details. The checks of the Foreign User List stay (screenings), each with
+        the name and the country of the organization it was about."""
         with self.locked():
             data = self.read()
             now = self.clock()
             acct = data["accounts"].setdefault(name, new_account(0, self.default_retention))
             acct["active"], acct["deleted"], acct["deletedAt"] = False, True, iso(now)
             acct["tokens"] = []
-            acct["location"] = acct["purpose"] = ""
-            if not acct.get("screening"):
-                acct["company"] = acct["country"] = ""
+            acct["company"] = acct["location"] = acct["country"] = acct["purpose"] = ""
+            acct["screening"] = None
             self.write(data)
             return dict(acct)
 

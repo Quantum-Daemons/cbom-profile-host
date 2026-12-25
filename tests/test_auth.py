@@ -134,14 +134,15 @@ class LoginTests(ServerCase):
         self.request("POST", "/api/account/consent", {"version": accounts.TERMS_VERSION}, cookie=cookie)
         self.assertTrue(ready()["usable"])
 
-        # Closed, the account keeps of its details only what shows that the check was made.
+        # A changed detail asks for a new check; the record of the earlier one outlives it and the account.
+        self.request("PATCH", "/api/account", {"company": "Another GmbH"}, cookie=cookie)
+        self.assertIn("no screening record", ready()["reason"])
+        cli(accounts, "screen", "guest", "2026-12-26", "list of 2025-09-29", "listed", "operator", "deny")
         self.app.accounts.close("guest")
         left = self.app.accounts.read()["accounts"]["guest"]
-        self.assertEqual([left[k] for k in ("company", "location", "country", "purpose")], ["Example GmbH", "", "DE", ""])
-        self.assertEqual(left["screening"]["result"], "clear")
-        self.app.accounts.update_profile("domestic", {"company": "Example KK", "location": "Tokyo", "country": "JP"})
-        self.app.accounts.close("domestic")
-        self.assertEqual(self.app.accounts.read()["accounts"]["domestic"]["company"], "")
+        self.assertEqual([left[k] for k in ("company", "location", "country", "purpose", "screening")], ["", "", "", "", None])
+        self.assertEqual([(s["company"], s["country"], s["date"], s["result"], s["decision"]) for s in left["screenings"]],
+                         [("Example GmbH", "DE", "2026-12-25", "clear", "allow"), ("Another GmbH", "DE", "2026-12-26", "listed", "deny")])
 
     def test_two_uses_of_one_invite_at_once_set_one_password(self):
         path = self.app.cfg.users_file
