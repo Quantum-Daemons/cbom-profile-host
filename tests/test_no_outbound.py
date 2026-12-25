@@ -64,6 +64,7 @@ class NoOutboundTests(unittest.TestCase):
         status, headers, _ = self.call("POST", "/auth/login", {"name": NAME, "password": PASSWORD})
         self.assertEqual(status, 200)
         cookie = headers["Set-Cookie"].split(";", 1)[0]
+        helpers.sign_up_over_http(self.call, cookie)
         status, _, data = self.call("POST", "/api/evaluate", {"cbom": b64(CBOM_17), "answers": None},
                                     cookie)
         self.assertEqual(status, 200, data)

@@ -47,6 +47,7 @@ class DrainTests(ServerCase):
         super().setUp()
         users.save(self.cfg.users_file, {n: users.hash_password(PASSWORD, n=2 ** 12)
                                          for n in (NAME, "other")})
+        helpers.sign_up(self.app.accounts, "other")
         self.addCleanup(tools.CHILDREN.reset)
 
     def test_a_run_past_the_grace_period_is_stopped_and_answered_503(self):
@@ -148,6 +149,7 @@ class SigtermTests(unittest.TestCase):
     def slow_run(self):
         status, headers, _ = self.call("POST", "/auth/login", {"name": NAME, "password": PASSWORD})
         cookie = headers["Set-Cookie"].split(";", 1)[0]
+        helpers.sign_up_over_http(self.call, cookie)
         scan, answers = test_results.slow_scan()
         out = {}
         t = threading.Thread(target=lambda: out.setdefault("r", self.call(

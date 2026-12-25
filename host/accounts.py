@@ -100,9 +100,9 @@ def _empty():
 def new_account(beta_credits=0, retention_days=365):
     rec = {"plan": None, "monthlyAllowance": 0, "usage": {}, "credits": [], "tokens": [],
            "fastspring": {"accounts": [], "subscriptions": {}},
-           "company": "", "location": "", "country": "JP", "purpose": "",
-           "retentionDays": retention_days, "termsVersion": TERMS_VERSION,
-           "consentedAt": _now_iso(), "active": True, "screening": None,
+           "company": "", "location": "", "country": "", "purpose": "",
+           "retentionDays": retention_days, "termsVersion": None,
+           "consentedAt": None, "active": True, "screening": None,
            "created": _now_iso(), "deleted": False}
     if beta_credits > 0:
         rec["plan"] = "beta"
@@ -217,8 +217,9 @@ class Accounts:
                 raise ValueError("country must be two uppercase letters")
 
         def fn(acct, data, now):
+            if any(acct.get(k) != v for k, v in clean.items()):
+                acct["screening"] = None  # it was about the details as they were
             acct.update(clean)
-            acct["screening"] = None
             return []
         return self._change(name, fn)
 
@@ -270,15 +271,18 @@ class Accounts:
             return False, "account is closed"
         if not rec.get("active", False):
             return False, "account is not active"
-        if _has_wmd(rec.get("purpose", "")):
+        if not all(rec.get(k) for k in ("company", "location", "country", "purpose")):
+            return False, "the account's details are not complete; give them in the Account tab"
+        if rec.get("termsVersion") != TERMS_VERSION or not rec.get("consentedAt"):
+            return False, "the terms of service are not accepted yet; read them in the Account tab"
+        if _has_wmd(rec["purpose"]):
             return False, "purpose is not allowed for this service"
-        if rec.get("country", "JP") != "JP":
-            if not (rec.get("company") and rec.get("location") and rec.get("purpose")):
-                return False, "foreign account profile is incomplete"
+        if rec["country"] != "JP":
             check = rec.get("screening")
             if not isinstance(check, dict) or not all(
                     check.get(k) for k in ("date", "listVersion", "result", "checker", "decision")):
-                return False, "foreign account has no screening record"
+                return False, ("no screening record yet: the operator first checks an organization outside "
+                               "Japan against Japan's Foreign User List")
             if check.get("result") not in ("clear", "not listed", "not_listed", "no match"):
                 return False, "account matches the foreign user list"
             if check.get("decision") not in ("allow", "allowed"):
@@ -461,7 +465,7 @@ class Accounts:
         with self.locked():
             data = self.read()
             now = self.clock()
-            acct = data["accounts"].setdefault(name, new_account(0, self.default_retention))
+            acct = data["accounts"].setdefault(name, new_account(self.beta_credits, self.default_retention))
             lines = fn(acct, data, now)
             self.write(data)
             for line in lines:
@@ -611,9 +615,10 @@ def _show(accounts, name):
         for sub, s in sorted(acct.get("fastspring", {}).get("subscriptions", {}).items()):
             print("  subscription %s: %s, %s, %d a month"
                   % (sub, s.get("product"), s.get("state"), s.get("monthlyAllowance", 0)))
-        print("  company %r, country %s, retention %s days, screening %s"
-              % (acct.get("company", ""), acct.get("country", "JP"),
-                 acct.get("retentionDays"), acct.get("screening")))
+        print("  company %r, location %r, country %s, purpose %r, retention %s days, screening %s"
+              % (acct.get("company", ""), acct.get("location", ""), acct.get("country") or "not given",
+                 acct.get("purpose", ""), acct.get("retentionDays"), acct.get("screening")))
+        print("  can run: %s" % (accounts.usable(n)[1] or "yes"))
 
 
 def main(argv=None):

@@ -131,11 +131,14 @@ class History:
         return count
 
     def delete_one(self, name, index):
+        """Delete the entry with this position or, given a string, this request id."""
         path = self._path(name)
-        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
-            raise ValueError("index must be a non-negative integer")
+        if not isinstance(index, (int, str)) or isinstance(index, bool) or isinstance(index, int) and index < 0:
+            raise ValueError("index must be a non-negative integer or a request id")
         with self.lock:
             entries = self._read(path)
+            if isinstance(index, str):
+                index = next((i for i, e in enumerate(entries) if e.get("requestId") == index), len(entries))
             if index >= len(entries):
                 return False
             del entries[index]

@@ -36,6 +36,8 @@ class AdmissionCase(ServerCase):
         super().setUp()
         cheap = {n: users.hash_password(PASSWORD, n=2 ** 12) for n in (NAME,) + OTHERS}
         users.save(self.cfg.users_file, cheap)
+        for name in OTHERS:
+            helpers.sign_up(self.app.accounts, name)
         self.cookies = {n: self.login(n) for n in (NAME,) + OTHERS}
         self.blocking = Blocking()
         patcher = mock.patch.object(tools, "run_pipeline", side_effect=self.blocking)

@@ -42,6 +42,7 @@ class BillingCase(ServerCase):
         super().setUp()
         users.save(self.cfg.users_file, {n: users.hash_password(PASSWORD, n=2 ** 12)
                                          for n in (NAME, "other")})
+        helpers.sign_up(self.app.accounts, "other")
         self.cookie = self.login()
         self.steps = helpers.verdict_steps()
         patcher = mock.patch.object(tools, "run_pipeline",
@@ -424,7 +425,7 @@ class AccountsCommandTests(unittest.TestCase):
         self.assertEqual(self.run_cli("token", "add", "nobody", "x")[0], 1)
         code, out, _ = self.run_cli("show", "alice")
         self.assertIn("plan monthly-50, 0 of 50", out)
-        self.assertIn("100 credits left, 150 evaluations available", out)
+        self.assertIn("1100 credits left, 1150 evaluations available", out)
         self.assertNotIn(token, out)
         acc = accounts_mod.from_config(config.from_env(self.env))
         kinds = [l["kind"] for l in acc.ledger.lines(acc.ledger.months()[-1])]

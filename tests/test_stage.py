@@ -244,6 +244,57 @@ class LegalAndScreeningTests(FakeCase):
         self.assertIn('href="/legal"', page.decode())
         self.assertIn('href="/legal"', self.app.static["/"][0].decode())
 
+    def test_a_new_account_gives_its_details_and_accepts_the_terms_before_a_run(self):
+        cookie = self.add_other("fresh")
+        account = lambda: self.request("GET", "/api/status", cookie=cookie)[2]["account"]
+        view = self.request("GET", "/api/account", cookie=cookie)[2]["account"]
+        self.assertEqual((view["country"], view["company"], view["termsVersion"], view["consentedAt"]), ("", "", None, None))
+        run = {"cbom": b64(_doc(fresh=1)), "answers": None}
+        status, _, data = self.request("POST", "/api/evaluate", run, cookie=cookie)
+        self.assertEqual((status, data["result"]), (403, "input_rejected"))
+        self.assertIn("details are not complete", data["error"])
+        self.assertEqual((account()["usable"], account()["reason"]), (False, data["error"]))
+        for field, value in helpers.DETAILS.items():
+            self.assertIn("details are not complete", account()["reason"])
+            self.assertEqual(self.request("PATCH", "/api/account", {field: value}, cookie=cookie)[0], 200)
+        self.assertIn("terms of service are not accepted", account()["reason"])
+        self.assertEqual(self.request("POST", "/api/evaluate", run, cookie=cookie)[0], 403)
+        self.request("POST", "/api/account/consent", {"version": legal.TERMS_VERSION}, cookie=cookie)
+        self.assertEqual((account()["usable"], account()["reason"]), (True, None))
+        self.assertEqual(self.request("POST", "/api/evaluate", run, cookie=cookie)[0], 200)
+        self.assertEqual(self.led()["rows"], [])  # the other account's
+
+    def test_what_the_operator_does_before_the_first_login_keeps_the_beta_credits(self):
+        for name, act in (("early1", lambda n: self.app.accounts.record_screening(n, "2026-12-25", "v", "clear", "op", "allow")),
+                          ("early2", lambda n: self.app.accounts.add_token(n, "ci"))):
+            with self.subTest(name=name):
+                cookie = self.add_other(name)
+                self.app.accounts.write({**self.app.accounts.read(), "accounts": {
+                    k: v for k, v in self.app.accounts.read()["accounts"].items() if k != name}})
+                act(name)
+                helpers.sign_up(self.app.accounts, name)
+                self.assertEqual(self.app.accounts.balance(name)["available"], 5)
+
+    def test_a_new_version_of_the_terms_is_accepted_again(self):
+        self.assertEqual(self.app.accounts.usable(NAME), (True, None))
+        with mock.patch("host.accounts.TERMS_VERSION", "2099-01-01"):
+            self.assertIn("terms of service are not accepted", self.app.accounts.usable(NAME)[1])
+
+    def test_details_sent_again_unchanged_keep_the_screening(self):
+        details = {"company": "Acme", "location": "New York", "country": "US", "purpose": "software"}
+        self.request("PATCH", "/api/account", details, cookie=self.cookie)
+        self.app.accounts.record_screening(NAME, "2026-12-24", "v", "clear", "operator", "allow")
+        self.request("PATCH", "/api/account", details, cookie=self.cookie)
+        self.assertEqual(self.app.accounts.usable(NAME), (True, None))
+
+    def test_one_history_entry_is_deleted_by_its_request_id(self):
+        ids = [self.post({"cbom": b64(_doc(h=i)), "answers": None})[2]["requestId"] for i in range(3)]
+        self.assertEqual(self.request("DELETE", "/api/history/" + ids[1], cookie=self.cookie)[0], 200)
+        self.assertEqual([e["requestId"] for e in self.hist()["entries"]], [ids[0], ids[2]])
+        self.assertEqual(self.request("DELETE", "/api/history/" + ids[1], cookie=self.cookie)[0], 404)
+        for bad in ("r123", "-1", "1e3", "..%2f"):
+            self.assertEqual(self.request("DELETE", "/api/history/" + bad, cookie=self.cookie)[0], 400)
+
     def test_foreign_needs_profile_and_screening_record(self):
         status, _, data = self.request("PATCH", "/api/account",
                                        {"company": "Acme", "location": "New York",
@@ -296,6 +347,7 @@ class TokenTests(FakeCase):
         token, _tid = self.app.accounts.add_token(NAME, "github-actions")
         with self.assertLogs("cbom-profile-host", "INFO") as logs:
             status, _, data = self.request("GET", "/api/status", token=token)
+            time.sleep(0.2)  # the line is logged after the answer is sent
         self.assertEqual(status, 200)
         self.assertNotIn(token, "\n".join(logs.output))
         status, _, data = self.post(token=token)
@@ -303,6 +355,7 @@ class TokenTests(FakeCase):
                          (200, "evaluated", "evaluated"))
         with self.assertLogs("cbom-profile-host", "INFO") as logs:
             status, _, data = self.request("GET", "/api/tokens", cookie=self.cookie)
+            time.sleep(0.2)
         self.assertEqual(status, 200)
         self.assertEqual(len(data["tokens"]), 1)
         tid = data["tokens"][0]["id"]
