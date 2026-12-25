@@ -25,5 +25,6 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
 tar -tzf "$new" | grep -qx users.json || { echo "the copy has no users.json" >&2; exit 1; }
 name="$dir/cbom-profile-host-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
 mv "$new" "$name"
-find "$dir" -name 'cbom-profile-host-*.tar.gz' -mtime "+$((days - 1))" -delete
+# An hour short of the days, so that a daily copy that ends a little earlier than the one it replaces still removes it.
+find "$dir" -name 'cbom-profile-host-*.tar.gz' -mmin "+$((days * 1440 - 60))" -delete
 echo "$name"

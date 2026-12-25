@@ -35,9 +35,9 @@ JSON, at most `CBOM_HOST_MAX_CBOM_BYTES`; the answers file is described in
 pkic/cbom's `docs/methodology/scanner-to-profile.md`, at most
 `CBOM_HOST_MAX_ANSWERS_BYTES` (256 KiB). The policy, at most as large, takes
 the place of the working group's example for `evaluate_policy.py`; it is
-pkic/cbom's format with the method `algorithm-transition`, and may name no
-file but the pinned classification set (`host/policies.py` refuses the rest
-with 422 before a tool runs). Each is written to the run's temporary
+pkic/cbom's format with the method `algorithm-transition`, has at most 100
+rules and 50 attributes, and may name no file but the pinned classification
+set (`host/policies.py` refuses the rest with 422 before a tool runs). Each is written to the run's temporary
 directory as `cbom.json`, `answers.json` and `policy.json`.
 
 | Upload | Steps, in order |

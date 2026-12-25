@@ -9,6 +9,8 @@ import datetime
 import json
 
 METHOD = "algorithm-transition"
+#: The evaluator's time grows with a CBOM's algorithms times these, and a run holds one of two slots.
+MAX_RULES, MAX_ATTRIBUTES = 100, 50
 WHEN = {"quantumVulnerable": bool, "securityStrength": int, "securityStrengthBelow": int, "securityStrengthAtLeast": int}
 
 
@@ -39,8 +41,9 @@ def check(policy, pinned_policy):
               "%s must be 1 to 200 printable characters" % key)
     inputs = policy.get("inputs")
     attributes = inputs.get("attributes") if isinstance(inputs, dict) else None
-    _need(isinstance(attributes, list) and attributes and all(isinstance(a, str) for a in attributes),
-          "inputs.attributes must list the attributes to evaluate, such as keyExchange")
+    _need(isinstance(attributes, list) and 0 < len(attributes) <= MAX_ATTRIBUTES
+          and all(isinstance(a, str) for a in attributes) and len(set(attributes)) == len(attributes),
+          "inputs.attributes must list 1 to %d different attributes to evaluate, such as keyExchange" % MAX_ATTRIBUTES)
     named = policy.get("classificationSource")
     if named is not None:
         with open(pinned_policy, encoding="utf-8") as fh:
@@ -58,7 +61,8 @@ def check(policy, pinned_policy):
               "classification entry %d needs names, quantumVulnerable (true or false) and, if given, "
               "securityStrength as a whole number" % (i + 1))
     schedule = policy.get("schedule")
-    _need(isinstance(schedule, list) and schedule, "schedule must have at least one rule")
+    _need(isinstance(schedule, list) and 0 < len(schedule) <= MAX_RULES,
+          "schedule must have 1 to %d rules" % MAX_RULES)
     for i, rule in enumerate(schedule):
         when = rule.get("when") if isinstance(rule, dict) else None
         _need(isinstance(when, dict) and all(k in WHEN and _is(v, WHEN[k]) for k, v in when.items()),
