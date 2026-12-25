@@ -12,7 +12,7 @@ def legal_html():
     return """<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Legal notice - CBOM profile check</title>
+<title>Legal notice - CBOM Profile Check by Quantum Daemons</title>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/theme.js"></script></head>
 <body>
@@ -87,7 +87,7 @@ def order_html():
     return """<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ordering - CBOM profile check</title>
+<title>Ordering - CBOM Profile Check by Quantum Daemons</title>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/theme.js"></script></head>
 <body>
