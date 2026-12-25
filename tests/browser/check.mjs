@@ -458,6 +458,19 @@ check("a policy that names a file of its own is refused, with the reason",
       await waitFor(`document.getElementById("run-error").textContent.includes("classificationSource must be the one")`, 20000),
       await js(`document.getElementById("run-error").textContent`));
 await setFile("#policy-file", null);
+// The same product once more, its answers without the library of one interface: the comparison names that rule.
+const less = JSON.parse(readFileSync(join(scannerFixtures, "answers-complete.json"), "utf8"));
+delete less.interfaces[0].properties.implementingLibrary;
+writeFileSync(join(shots, "less.answers.json"), JSON.stringify(less));
+await setFile("#answers-file", join(shots, "less.answers.json"));
+await js(`document.getElementById("policy-file").value = ""`);
+await js(`document.getElementById("run-form").requestSubmit()`);
+await waitFor(`document.querySelectorAll("#history-table tbody tr").length === ${n + 1}`, 120000);
+n += 1;
+const ruleRows = await js(`[...document.querySelectorAll("#changes-table tbody tr")].map((r) => [...r.cells].map((c) => c.textContent).join(" | ")).filter((t) => t.includes("#"))`);
+check("the comparison names the rule that is no longer met, and in how many places",
+      ruleRows.length === 1 && /^MUST: implementingLibrary \(interface-disclosure#I9\) \| 0 \| 1$/.test(ruleRows[0]), JSON.stringify(ruleRows));
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`a comparison that names a rule at ${w}px`); await shot(`06-changes-${w}`); }
 await js(`document.getElementById("product-name").value = ""`);
 await view("account");
 for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the Account tab with a product at ${w}px`); }

@@ -5,7 +5,7 @@ not legal advice; the privacy notice is pending review by a professional
 before paid service opens.
 """
 
-TERMS_VERSION = "2026-12-25e"
+TERMS_VERSION = "2026-12-25f"
 SITE = "https://cbom-profile.daemons.jp"
 
 
@@ -29,7 +29,7 @@ No paid orders are accepted and billing is switched off.</p>
 <li>What the beta includes may change. If a paid plan opens, we tell each account holder at least 30 days before,
 and nothing is charged unless you order it.</li>
 <li>What is kept after a run: the SHA-256 of the CBOM, and of the answers file and your policy when sent, the UTC date,
-the tool commit, each tool's exit status and the counts read from its output. Uploaded files are deleted
+the tool commit, each tool's exit status and the counts read from its output, also for each rule of the profile. Uploaded files are deleted
 once the run has been read. Evaluation history can be deleted by the account holder; the billing record
 (counts, result type and account) remains and holds no CBOM, answers file, policy or SHA-256.</li>
 <li>Retention: history entries are kept for 365 days by default; an account may choose a shorter period.
@@ -67,7 +67,7 @@ of the service leave you logged in, and shows us a quiet moment for one. It is n
 <li>For an organization outside Japan, the date and the result of our check against Japan's Foreign User List, which
 we make for export control.</li>
 <li>Your history: for each check, the SHA-256 of the files you sent, the date, the tool commit, the exit statuses, the
-counts and the result. It is there for you; you decide how long it is kept, up to 365 days.</li>
+counts, also for each rule of the profile, and the result. It is there for you; you decide how long it is kept, up to 365 days.</li>
 <li>The billing record: for each check, the account, the time, a random id, the result, the credit it used, any
 Idempotency-Key you sent and the id of the API token used. It holds no file, SHA-256 or finding. It
 stays when you delete your history or close the account, for our accounts.</li>

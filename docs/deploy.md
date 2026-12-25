@@ -115,7 +115,7 @@ admitted, a `requestId` (also in `X-Request-Id`):
 The history entry has the same fields for every run that reached the tools:
 the SHA-256 of the CBOM, the answers file and the policy, the date, the tool commit,
 the result type, the request id, and each tool's exit status (and
-`timedOut` when the step timeout stopped it), with the counts read from the
+`timedOut` when the step timeout stopped it), with the counts (of items not met by level and by rule of the profile, and by status of the policy) read from the
 validator's `--json` report and the policy evaluator's summary.
 
 `Idempotency-Key`, the billing ledger, plans, credits and API tokens are in

@@ -265,10 +265,11 @@ def accept(path, name, token, password, now=None):
 
 
 def main(argv=None):
-    from . import config
+    from . import accounts, config
 
     argv = sys.argv[1:] if argv is None else argv
-    path = config.from_env().users_file
+    cfg = config.from_env()
+    path = cfg.users_file
     if argv[:1] == ["list"] and len(argv) == 1:
         for name in sorted(load(path)):
             print(name)
@@ -283,6 +284,9 @@ def main(argv=None):
     if not NAME_RE.match(name):
         print("a name is 1 to 32 characters of a-z, 0-9, '.', '_' or '-'", file=sys.stderr)
         return 2
+    if command != "remove" and accounts.from_config(cfg).closed(name):
+        print("%s was closed, and a closed account cannot be used again; choose another name" % name, file=sys.stderr)
+        return 1
     if command == "remove":
         if not remove(path, name):
             print("no such user: %s" % name, file=sys.stderr)

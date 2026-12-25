@@ -15,7 +15,7 @@ from unittest import mock
 import helpers
 from helpers import NAME, PASSWORD, ServerCase
 
-from host import accounts, server, sessions, users
+from host import accounts, config, server, sessions, users
 
 API_ROUTES = [("GET", "/api/status"), ("POST", "/api/evaluate"), ("GET", "/api/history"),
               ("DELETE", "/api/history"), ("GET", "/api/unknown"), ("PUT", "/api/history")]
@@ -50,6 +50,20 @@ class LoginTests(ServerCase):
     def test_unknown_name_is_refused(self):
         status, _, _ = self.request("POST", "/auth/login", {"name": "nobody", "password": PASSWORD})
         self.assertEqual(status, 401)
+
+    def test_no_answer_says_whether_a_name_exists(self):
+        # The same words, the same limit, and the same one scrypt, which is nearly all of the time an answer takes.
+        users.invite(self.cfg.users_file, "invited")
+        seen = {}
+        for name in (NAME, "invited", "nobody"):
+            with mock.patch.object(users, "verify", side_effect=users.verify) as scrypt:
+                answers = [self.request("POST", "/auth/login", {"name": name, "password": "wrong password"})[::2]
+                           for _ in range(7)]
+            seen[name] = (answers, scrypt.call_count)
+        self.assertEqual(seen[NAME], seen["nobody"])
+        self.assertEqual(seen[NAME], seen["invited"])
+        self.assertEqual([status for status, _ in seen[NAME][0]], [401] * 5 + [429] * 2)
+        self.assertEqual(seen[NAME][1], 5)
 
     def test_login_sets_a_strict_http_only_cookie(self):
         status, headers, data = self.request("POST", "/auth/login",
@@ -524,6 +538,17 @@ class PasswordFileTests(unittest.TestCase):
                 self.assertEqual(users.main(["add", "Bad Name"]), 2)
                 self.assertEqual(users.main(["remove", "alice"]), 0)
             self.assertFalse(users.check(path, "alice", "fifteen chars ok"))
+
+    def test_the_command_line_refuses_a_closed_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {"CBOM_HOST_USERS_FILE": os.path.join(d, "users.json"), "CBOM_HOST_DATA_DIR": d}
+            with mock.patch.dict(os.environ, env):
+                accounts.from_config(config.from_env()).close("alice")
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(users.main(["invite", "alice"]), 1)
+                self.assertIn("alice was closed", err.getvalue())
+                self.assertFalse(os.path.exists(env["CBOM_HOST_USERS_FILE"]))
 
 
 if __name__ == "__main__":

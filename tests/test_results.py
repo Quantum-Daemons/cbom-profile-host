@@ -153,6 +153,7 @@ class RunToolTests(unittest.TestCase):
         self.assertEqual((r["exit"], direct.returncode), (1, 1))
         self.assertEqual(r["stderr"], direct.stderr)
         self.assertEqual(r["_exception"], "ValueError")
+        self.assertIn("not valid CycloneDX", tools.classify([dict(r, tool=tools.VALIDATE)]).message(30))
 
     def test_running_out_of_memory_is_a_limit(self):
         # The sandbox's address space limit is 2 GiB.
