@@ -370,20 +370,32 @@ const suites = await js(`(() => { const alg = (r) => ({ type: "cryptographic-ass
   return JSON.stringify(answersSkeleton({ components: [alg("kem"), alg("aes"), alg("unused"),
     proto("tls", [{ algorithms: ["kem", "aes"] }, { algorithms: ["aes", "gone", "tls"] }, null]), proto("odd", "x")] }, "now").interfaces.map((i) => i.uses)); })()`);
 check("it starts with the algorithms the interface's own cipher suites name", suites === '[[{"bom-ref":"kem"},{"bom-ref":"aes"}],[]]', suites);
+const subjects = JSON.parse(await js(`JSON.stringify([
+  { metadata: { component: { name: "a" } } }, { metadata: { component: { name: "a", purl: "pkg:generic/a@1", properties: [{ name: "pkic:profile:subjectType", value: "product" }] } } },
+  { inventories: [{ subject: { name: "a", identifiers: [{}] }, components: [{ type: "cryptographic-asset", name: "TLS", cryptoProperties: { assetType: "protocol" } }] }] },
+  {} ].map((c) => { const a = answersSkeleton(c, "now"); return [a.subject, a.interfaces[0].name]; }))`));
+check("it asks for the subject's type and identifier where the CBOM has none, in 1.x and in 2.0",
+      JSON.stringify(subjects) === '[[{"type":"","identifier":""},""],[null,""],[{"type":""},"TLS"],[{"componentType":"application","name":"","type":"","identifier":""},""]]',
+      JSON.stringify(subjects));
 const evaluate = (answers) => js(`(async () => { const b = (t) => btoa(unescape(encodeURIComponent(t)));
   const cbom = await document.getElementById("cbom-file").files[0].text();
   const r = await api("POST", "/api/evaluate", { cbom: b(cbom), answers: b(${JSON.stringify(JSON.stringify(answers))}) });
-  return { status: r.status, result: r.data.result, error: r.data.error }; })()`);
+  const out = (r.data.steps || []).map((s) => s.stdout).find((t) => t.includes("VERDICT")) || "";
+  return { status: r.status, result: r.data.result, error: r.data.error, failed: (out.match(/\\[FAIL\\] interface-disclosure#P\\d+/g) || []) }; })()`);
 const asIs = await evaluate(started);
 check("the tool refuses it with its blanks left", asIs.status === 422 && asIs.error.startsWith("INPUT:"), JSON.stringify(asIs));
 started.producer.name = "Example Org";
 started.lifecycleStage = "implemented";
 started.coverage = "partial";
-if (started.subject) started.subject.name = "Example";
+Object.assign(started.subject, { type: "product", identifier: "pkg:generic/example@1" }, "name" in started.subject ? { name: "Example" } : {});
+started.absent["management-interface"] = "configured-out-of-band";
 for (const i of started.interfaces) Object.assign(i, { name: i.name || "listener", interfaceType: "service", endpointRoles: { client: "a", server: "b" } });
 const filled = await evaluate(started);
 check("the tools evaluate it with its blanks filled", filled.status === 200 && filled.result === "evaluated", JSON.stringify(filled));
-n += 2;
+const without = await evaluate({ ...started, subject: "name" in started.subject ? { componentType: "application", name: "Example" } : undefined, absent: undefined });
+check("then no rule about the document as a whole (P1 to P6) is unmet; without those answers P2, P3 and P5 are",
+      filled.failed.length === 0 && without.failed.map((f) => f.slice(-2)).join() === "P2,P3,P5", JSON.stringify([filled, without]));
+n += 3;
 
 // Markup in a CBOM, its answers and a file name is shown as text, never run.
 const evil = '<img src=x onerror="window.ran=1"><script>window.ran=1</script>';
