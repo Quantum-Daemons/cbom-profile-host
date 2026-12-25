@@ -269,24 +269,30 @@ class RecordedBeforeAnsweredTests(WebhookCase):
 
     def test_an_event_that_cannot_be_applied_is_left_for_a_retry(self):
         good = event("ev1", "order.completed", order("O1", tags={"cbomAccount": NAME}))
-        bad = event("ev2", "return.created", {"return": "R1", "live": True, "items": []})
+        nameless = {"active": True, "state": "active", "account": {"id": "FSACCT1"},
+                    "product": {"product": "cbom-monthly-50"}, "quantity": 1, "live": True}
+        bad = [event("ev2", "return.created", {"return": "R1", "live": True, "items": []}),
+               event("ev3", "order.completed", {}), event("ev4", "subscription.activated", nameless)]
+        bad[1]["data"] = "not an object"
         with self.assertLogs("cbom-profile-host", "ERROR"):
-            status, body = self.send([good, bad])
+            status, body = self.send([good] + bad)
         self.assertEqual((status, body), (202, b"ev1\n"))
-        events = self.accounts.read()["fastspringEvents"]
-        self.assertIn("ev1", events)
-        self.assertNotIn("ev2", events)
+        self.assertEqual(list(self.accounts.read()["fastspringEvents"]), ["ev1"])
+        self.assertFalse(self.account().get("fastspring", {}).get("subscriptions"))
 
 
 class ReadyTests(WebhookCase):
     def test_ready_until_the_product_map_breaks(self):
         self.assertEqual(self.send(method="GET", path="/readyz")[0], 200)
         self.assertEqual(self.send(method="GET", path="/healthz"), (200, b"ok\n"))
-        with open(self.cfg.fastspring_products_file, "w") as fh:
-            json.dump({"format": webhook.PRODUCTS_FORMAT,
-                       "products": {"x": {"credits": 5, "months": 7}}}, fh)
-        with self.assertLogs("cbom-profile-host", "WARNING"):
-            self.assertEqual(self.send(method="GET", path="/readyz")[0], 503)
+        whole = {"format": webhook.PRODUCTS_FORMAT, "products": {}}
+        for broken in [dict(whole, format="another")] + [dict(whole, products={"x": what}) for what in (
+                {"credits": 5, "months": 7}, "5 credits", {}, {"plan": "monthly"}, {"plan": "", "monthlyAllowance": 5})]:
+            with self.subTest(broken=broken), open(self.cfg.fastspring_products_file, "w") as fh:
+                json.dump(broken, fh)
+                fh.flush()
+                with self.assertLogs("cbom-profile-host", "WARNING"):
+                    self.assertEqual(self.send(method="GET", path="/readyz")[0], 503)
 
 
 class TestModeTests(WebhookCase):

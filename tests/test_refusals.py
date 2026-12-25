@@ -6,13 +6,14 @@ import io
 import json
 import os
 import shutil
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
 
 import helpers
 from helpers import NAME, PASSWORD, b64
-from host import accounts, admin, confine, history, server, tools
+from host import accounts, admin, backup, config, confine, history, server, tools
 
 ENTRY = {"sha256": "a" * 64, "date": "2026-12-25", "toolCommit": "b" * 40, "steps": []}
 
@@ -50,6 +51,7 @@ class RequestTests(Case):
                 (400, "POST", "/api/products", ["not an object"]),
                 (401, "POST", "/auth/login", {"name": "../" + NAME, "password": PASSWORD}),
                 (401, "POST", "/auth/login", {"name": 5, "password": PASSWORD}),
+                (400, "POST", "/auth/login", ["not an object"]),
                 (400, "POST", "/api/evaluate", {"cbom": cbom, "answers": None, "product": "a", "productId": "b"}),
                 (404, "POST", "/api/evaluate", {"cbom": cbom, "answers": None, "product": 5}),
                 # too long to be read at all: refused before it is decoded
@@ -104,6 +106,37 @@ class StoreTests(Case):
                 call()
         self.assertEqual(json.dumps(acc.read(), sort_keys=True), before)
         self.assertEqual(history.clean_entry(ENTRY)["steps"], [])
+
+    def test_a_wrong_setting_stops_the_start(self):
+        for name, value, says in (("COOKIE_SECURE", "maybe", "1 or 0"), ("MAX_CONNECTIONS", "1", "at least"),
+                                  ("IDEMPOTENCY_HOURS", "169", "at most"), ("BILLING_UTC_OFFSET", "9", "like"),
+                                  ("BILLING_UTC_OFFSET", "+15:00", "like"), ("FASTSPRING_MODE", "both", "one of")):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, says):
+                config.from_env({"CBOM_HOST_" + name: value})
+
+    def test_a_backup_is_restored_only_into_an_empty_place_and_stays_in_it(self):
+        with self.assertRaises(SystemExit):
+            backup.backup(self.root + "/none", self.root + "/b.tar.gz")
+        self.assertFalse(os.path.exists(self.root + "/b.tar.gz"))
+        archive, target = self.root + "/evil.tar.gz", self.root + "/restored"
+        for name, kind in (("../out", tarfile.REGTYPE), (self.root + "/out", tarfile.REGTYPE), ("a/../../out", tarfile.REGTYPE),
+                           ("link", tarfile.SYMTYPE), ("hard", tarfile.LNKTYPE), ("pipe", tarfile.FIFOTYPE)):
+            with tarfile.open(archive, "w:gz") as tar:
+                member = tarfile.TarInfo(name)
+                member.type, member.linkname = kind, "/etc/passwd"
+                tar.addfile(member)
+            with self.subTest(name=name), self.assertRaises(SystemExit):
+                backup.restore(archive, target)
+            self.assertEqual(os.listdir(target), [])
+            self.assertFalse(os.path.lexists(self.root + "/out"))
+        good = self.root + "/good.tar.gz"
+        backup.backup(self.cfg.data_dir, good)
+        with self.assertRaises(SystemExit):
+            backup.restore(good, self.cfg.data_dir)
+
+    def test_the_ledger_takes_only_its_own_kinds_of_line(self):
+        with self.assertRaisesRegex(ValueError, "kind"):
+            self.app.ledger.append({"kind": "note"})
 
     def test_a_file_of_another_format_is_not_read(self):
         self.app.products.create(NAME, "x")

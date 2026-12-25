@@ -31,7 +31,7 @@ class CiExampleTests(ServerCase):
 
     def test_the_page_shows_the_same_job(self):
         page = self.request("GET", "/")[2].decode()
-        shown = re.search(r'<details id="ci-example">.*?<pre tabindex="0">(.*?)</pre>', page, re.S).group(1)
+        shown = page.split('<details id="ci-example">')[1].split('<pre tabindex="0">')[1].split("</pre>")[0]
         self.assertEqual(html.unescape(shown), EXAMPLE)
 
     def test_the_job_passes_when_the_cbom_conforms_and_fails_when_it_does_not_or_is_refused(self):
