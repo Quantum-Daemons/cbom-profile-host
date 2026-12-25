@@ -615,6 +615,7 @@ for (const [path, mode] of [["/legal", "dark"], ["/order", "light"], ["/legal", 
 }
 
 // The operator's page: an account from the form to its first log-in, and every action on it.
+await js(`fetch("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "tester", password: ${JSON.stringify(password)} }) }).then((r) => r.status)`);
 await js(`localStorage.clear()`);
 await keepReports();
 await send("Page.navigate", { url: adminLink });
@@ -635,6 +636,7 @@ for (const mode of ["light", "dark"]) {
 const madeName = await js(`document.getElementById("new-name").value`);
 await sendForm("new-form");
 check("the account is made, and its link is shown once with the text to send", await waitFor(`document.getElementById("made-text").value.includes("/#invite=${madeName}.")`, 10000), madeName);
+check("the operator's page says who is logged in", await js(`/^Logged in now: tester \\(last used .+ ago\\)\\. An update/.test(document.getElementById("now").textContent) && document.querySelector("#list tbody").textContent.includes("Not logged in")`), await js(`document.getElementById("now").textContent`));
 check("the list and the account show it", await js(`document.querySelector("#list tbody").textContent.includes("${madeName}") && document.getElementById("one-h").textContent === "Account ${madeName}" && document.getElementById("one-facts").textContent.includes("clear, allow")`));
 for (const mode of ["light", "dark"]) {
   await theme(mode);

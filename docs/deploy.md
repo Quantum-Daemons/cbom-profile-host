@@ -169,7 +169,7 @@ hashes are kept in `users.json` in the data volume.
 sh deploy/admin.sh <ssh-destination>
 ```
 
-opens a page on your own computer that lists the accounts, makes a new one
+opens a page on your own computer that lists the accounts and who is logged in now, makes a new one
 with its details, its export-control check and its invite link (with the text
 to send), makes a new link for a forgotten password, records a new check,
 makes and revokes API tokens, and closes an account.
@@ -202,6 +202,8 @@ for 3 days (`invite alice 14` for up to 14), and lets alice set a password that 
 alice only. A new invite replaces the earlier one, and also serves for a
 forgotten password: the old one works until the link is used, and then every
 session of that account ends. The file keeps the SHA-256 of the link's token.
+It also turns two-step login off, which a user can turn on in the Account tab
+(RFC 6238, any authenticator app; the app's key is kept in the same file).
 Someone who is logged in can change their password on the page: that ends
 their other sessions and leaves their API tokens, which are revoked one by one.
 

@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -206,6 +207,18 @@ class AccountTests(AdminCase):
         self.assertEqual(self.call("DELETE", path + "/" + made["id"])[0], 200)
         self.assertEqual(self.request("GET", "/api/status", token=made["token"])[0], 401)
         self.assertEqual(self.call("DELETE", path + "/" + made["id"])[0], 422)
+
+    def test_it_shows_who_is_logged_in_now(self):
+        self.assertEqual(self.account(helpers.NAME)["sessions"], [])
+        cookie = self.login()
+        self.login()
+        [first, second] = self.account(helpers.NAME)["sessions"]
+        self.assertEqual(set(first), {"since", "lastUsed"})
+        self.assertLess(abs(first["lastUsed"] - time.time()), 60)
+        self.request("POST", "/auth/logout", {}, cookie=cookie)
+        self.assertEqual(len(self.account(helpers.NAME)["sessions"]), 1)
+        with mock.patch.object(admin.time, "time", return_value=time.time() + self.cfg.session_idle_seconds + 5):
+            self.assertEqual(self.account(helpers.NAME)["sessions"], [])
 
     def test_closing_an_account_ends_its_session_in_the_service(self):
         cookie = self.login()

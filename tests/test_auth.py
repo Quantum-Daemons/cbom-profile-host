@@ -2,6 +2,7 @@ import base64
 import concurrent.futures
 import contextlib
 import io
+import json
 import os
 import re
 import stat
@@ -14,7 +15,7 @@ from unittest import mock
 import helpers
 from helpers import NAME, PASSWORD, ServerCase
 
-from host import accounts, users
+from host import accounts, sessions, users
 
 API_ROUTES = [("GET", "/api/status"), ("POST", "/api/evaluate"), ("GET", "/api/history"),
               ("DELETE", "/api/history"), ("GET", "/api/unknown"), ("PUT", "/api/history")]
@@ -316,6 +317,57 @@ class SessionExpiryTests(ServerCase):
             self.clock.now += self.cfg.session_idle_seconds - 60
             self.request("GET", "/api/status", cookie=cookie)
         self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+
+
+class RestartTests(ServerCase):
+    """What an update of the service does: a new process on the same data."""
+    sandbox_factory = staticmethod(lambda: helpers.FakeSandbox())
+
+    def restart(self):
+        self.app = self.make_app(self.cfg)
+        self.httpd.set_app(self.app)
+
+    def test_a_session_outlives_the_process_and_ends_as_before(self):
+        cookie, other = self.login(), self.login()
+        with open(self.cfg.sessions_file, encoding="utf-8") as fh:
+            kept = fh.read()
+        self.assertNotIn(cookie.split("=", 1)[1], kept)
+        self.assertEqual(stat.S_IMODE(os.stat(self.cfg.sessions_file).st_mode), 0o600)
+        self.restart()
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 200)
+        self.assertEqual(self.request("POST", "/auth/logout", {}, cookie=cookie)[0], 200)
+        self.restart()
+        self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+        self.assertEqual(self.request("GET", "/api/status", cookie=other)[0], 200)
+        users.set_password(self.cfg.users_file, NAME, "changed while the service was down")
+        self.restart()
+        self.assertEqual(self.request("GET", "/api/status", cookie=other)[0], 401)
+
+    def test_the_times_go_on_and_an_ended_session_leaves_the_file(self):
+        cookie = self.login()
+        for age in ({"seen": -self.cfg.session_idle_seconds - 5}, {"created": -self.cfg.session_max_seconds - 5}):
+            items = sessions.load(self.cfg.sessions_file)
+            [key] = items
+            before = dict(items[key])
+            items[key].update({k: v + before[k] for k, v in age.items()})
+            with open(self.cfg.sessions_file, "w", encoding="utf-8") as fh:
+                json.dump({"format": sessions.FORMAT, "sessions": items}, fh)
+            self.restart()
+            self.app.sessions.expire()
+            self.assertEqual(sessions.load(self.cfg.sessions_file), {})
+            self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+            cookie = self.login()
+
+    def test_a_file_that_cannot_be_read_or_written_only_costs_the_login(self):
+        cookie = self.login()
+        for text in ("", "[]", '{"sessions": {"x": 1}}', '{"sessions": {"x": {"name": 1, "mark": "", "created": 0, "seen": 0}}}'):
+            with open(self.cfg.sessions_file, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            self.restart()
+            self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 401)
+        with mock.patch.object(sessions.tempfile, "mkstemp", side_effect=OSError(28, "no space")):
+            cookie = self.login()
+            self.assertEqual(self.request("GET", "/api/status", cookie=cookie)[0], 200)
 
 
 class SecureCookieTests(ServerCase):

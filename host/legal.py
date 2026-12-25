@@ -5,7 +5,7 @@ not legal advice; the privacy notice is pending review by a professional
 before paid service opens.
 """
 
-TERMS_VERSION = "2026-12-25d"
+TERMS_VERSION = "2026-12-25e"
 SITE = "https://cbom-profile.daemons.jp"
 
 
@@ -61,6 +61,9 @@ used. Contact: the address on <a href="https://quantum.daemons.jp/#contact">quan
 purpose, the version of the terms you accepted and when, your API tokens' labels and SHA-256, and the names of any
 products you create. They let you log in and run checks. If we made the account for you, we filled in the details
 from what you or your organization publish: correct them in the Account tab.</li>
+<li>If you turn on two-step login, the key of your authenticator app, to check its codes.</li>
+<li>While you are logged in, when you logged in and when you last used the page, for at most 8 hours. This lets an update
+of the service leave you logged in, and shows us a quiet moment for one. It is not in the daily copy.</li>
 <li>For an organization outside Japan, the date and the result of our check against Japan's Foreign User List, which
 we make for export control.</li>
 <li>Your history: for each check, the SHA-256 of the files you sent, the date, the tool commit, the exit statuses, the

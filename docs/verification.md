@@ -56,6 +56,8 @@ the run must not count. The unit suite also runs the rest of the gates:
 | G-markup | `tests/browser/run.sh`: markup in a CBOM and its answers is shown as text and does not run, with no Content-Security-Policy report |
 | G-signup | `tests/test_stage.py` and `tests/browser/run.sh`: a new account has no country and no consent until its owner gives them; no run before the organization, place, country, purpose and the current terms are all there; an organization outside Japan waits for the operator's record of the Foreign User List check, which a changed detail clears; the image check makes a new account and is refused first |
 | G-promises | `tests/browser/run.sh`: what the legal notice says a user can do is on the page and works: delete one history entry, download the history, shorten how long it is kept, revoke a token, close the account |
+| G-sessions | `tests/test_auth.py` (`RestartTests`): a session goes on in a new process, ends at the same times and when the password or the account changes; the file holds no token; a file that cannot be read or written only costs the login |
+| G-two-step | `tests/test_auth.py` (`TwoStepTests`) and `tests/browser/run.sh`: the codes are RFC 6238's; a login needs password and code, a code works once, wrong codes are limited like wrong passwords; turning it off needs both, and a new invite does it too |
 | G-operator | `tests/test_admin.py` and `tests/browser/run.sh`: the operator's page needs a key that works once, ends when it is not used, after two hours, with its button and with the command's input; the public service has none of it; an account outside Japan needs a check, and is made whole or not at all; a check is recorded only for the details that the operator saw, and one typed for a new account never for the open one; moving to Japan does not end a refusal; a run that ends after its account was closed leaves nothing; a link works once; a closed account's session ends in the service; changes from several processes are all kept; `tests/image/check.sh` starts it from the image as `deploy/admin.sh` does |
 | G-own-policy | `tests/test_policies.py` and `tests/browser/run.sh`: a policy the user sends takes the place of the example, and the pinned evaluator judges by it; a policy that names another file than the pinned classification set, or that the evaluator could not use, is refused before a tool runs, with the place named; only its SHA-256 is kept; an Idempotency-Key and a repeated run belong to the policy too |
 | G-ci | `tests/test_ci_example.py` runs the job of `docs/ci.md`, which the page shows too, as written, against the service: it passes for a CBOM that conforms, and fails for a refused input and a wrong token; `tests/browser/run.sh`: a token made on the page is shown once, reads the status, cannot make another, and the list does not hold it |
@@ -80,6 +82,6 @@ with a synthetic secret; no real secret or URL is kept in the repository or
 the image.
 
 Not there, on purpose, while the beta is free: a password reset by e-mail (the
-service opens no outbound connection; a new invite link does the same) and a
-second factor (an account holds hashes, dates and counts, not uploads). Look at
-the second factor again before billing is switched on.
+service opens no outbound connection; a new invite link does the same). A QR
+code for two-step login is not there either: the page shows the key and a link
+for an app on the same device.

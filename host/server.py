@@ -278,9 +278,11 @@ class App:
         _check_tmpfs_startup(cfg)
         self.toolset = toolset
         self.sandbox = sandbox
-        self.sessions = Sessions(cfg.session_idle_seconds, cfg.session_max_seconds, clock)
+        os.makedirs(cfg.data_dir, mode=0o700, exist_ok=True)
+        # Sessions outlive the process, so their times are the wall clock's; a test's clock is used as it is.
+        self.sessions = Sessions(cfg.sessions_file, cfg.session_idle_seconds, cfg.session_max_seconds,
+                                 time.time if clock is time.monotonic else clock)
         self.enrolling = {}     # name -> the key shown on the page until its first code
-        self.marks = {}     # name -> users.mark() at the last login
         self.throttle = Throttle(clock=clock)
         self.history = history_mod.History(cfg.data_dir, cfg.retention_days)
         self.queue = RunQueue(cfg.max_parallel_runs, cfg.max_runs_per_account,
@@ -633,8 +635,8 @@ class App:
                 return None
             found = self.accounts.token_account(value.strip())
             return Auth(found[0], "token", found[1]) if found else None
-        name = self.sessions.get(self._token(environ))
-        if name and self.marks.get(name) != users.mark(self.cfg.users_file, name):
+        name, mark = self.sessions.find(self._token(environ)) or (None, None)
+        if name and mark != users.mark(self.cfg.users_file, name):
             self.sessions.drop_account(name)    # the operator removed the account, or its password changed
             return None
         return Auth(name, "session") if name else None
@@ -739,8 +741,7 @@ class App:
     def _logged_in(self, name):
         self.throttle.succeeded(name)
         self.accounts.ensure(name)
-        self.marks[name] = users.mark(self.cfg.users_file, name)
-        token = self.sessions.create(name)
+        token = self.sessions.create(name, users.mark(self.cfg.users_file, name))
         return _json(200, {"name": name},
                      [("Set-Cookie", self._cookie(token, self.cfg.session_max_seconds))])
 
@@ -1197,6 +1198,7 @@ def build(cfg=None):
 
 
 def purge(app):
+    app.sessions.expire()
     removed = app.history.purge()
     if removed:
         log.info("history: %d entries past %d days removed", removed, app.cfg.retention_days)
@@ -1212,13 +1214,21 @@ def _purge_daily(app):
     return run
 
 
+def _expire_sessions(app):
+    """An ended session leaves the file within a minute, also when nobody uses the service."""
+    def run(stop):
+        while not stop.wait(60):
+            app.sessions.expire()
+    return run
+
+
 def http_server(app):
     return httpd.http_server(app, app.cfg.bind, app.cfg.port, app.cfg.max_connections,
                              app.cfg.retry_after_seconds)
 
 
 def serve(app, ready=None):
-    httpd.serve(app, http_server(app), ready=ready, background=[_purge_daily(app)])
+    httpd.serve(app, http_server(app), ready=ready, background=[_purge_daily(app), _expire_sessions(app)])
 
 
 def main():

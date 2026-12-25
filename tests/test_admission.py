@@ -116,7 +116,7 @@ class QueueTests(AdmissionCase):
             order.append(("slot", ticket.account))
 
         def read(environ, length, result=None):
-            order.append(("read", self.app.sessions.get(self.app._token(environ))))
+            order.append(("read", self.app.sessions.find(self.app._token(environ))[0]))
             return real_read(environ, length, result)
 
         with mock.patch.object(self.app.queue, "wait", side_effect=wait), \
