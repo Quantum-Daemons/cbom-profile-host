@@ -788,10 +788,11 @@ document.addEventListener("DOMContentLoaded", () => {
     ev.preventDefault();
     const f = ev.target.elements;
     const msg = byId("details-error");
+    const agreed = f.terms.checked;  // read before the first request: loadAccount() clears the box when it ends
     byId("details-status").textContent = msg.textContent = "";
     let r = await api("PATCH", "/api/account", { company: f.company.value, location: f.place.value,
       country: f.country.value, purpose: f.purpose.value });
-    if (r.status === 200 && f.terms.checked) r = await api("POST", "/api/account/consent", { version: account.current });
+    if (r.status === 200 && agreed) r = await api("POST", "/api/account/consent", { version: account.current });
     if (r.status !== 200) { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); return; }
     const s = await api("GET", "/api/status");
     await loadAccount();

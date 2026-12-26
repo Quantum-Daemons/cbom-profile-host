@@ -657,6 +657,7 @@ check("with one password set, the guest is logged in and the link has left the a
 // An organization outside Japan waits for the operator's check.
 await view("account");
 await fill({ ...mine, country: "DE" }, true);
+await js(`document.getElementById("details-form").terms.checked = false`);  // as an account that loads late does
 check("an account outside Japan is told that the operator checks it first", await waitFor(`document.getElementById("details-status").textContent.includes("Foreign User List")`, 10000) && await js(notReady),
       await js(`document.getElementById("details-status").textContent`));
 await noHorizontalScroll("an account that waits, at 1280px");
