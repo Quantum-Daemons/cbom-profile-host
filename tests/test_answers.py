@@ -62,6 +62,37 @@ def values(obj):
         yield obj
 
 
+class LinkedAlgorithmTests(unittest.TestCase):
+    """What the note in the page's starter answers file says of algorithms a protocol points to."""
+
+    def test_they_count_as_used_until_the_interface_no_longer_names_the_protocol(self):
+        algorithms = [("kex", "ECDH", "key-agree"), ("enc", "AES-256-CBC", "block-cipher"), ("sig", "RSASSA-PSS", "signature")]
+        protocol = {"type": "other", "version": "1", "cryptoRefArray": [ref for ref, _, _ in algorithms]}
+        cbom = {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+                "serialNumber": "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+                "metadata": {"component": {"type": "library", "name": "lib", "purl": "pkg:generic/lib@1"}},
+                "components": [{"type": "cryptographic-asset", "bom-ref": ref, "name": name, "cryptoProperties": {
+                    "assetType": "algorithm", "algorithmProperties": {"primitive": primitive}}}
+                    for ref, name, primitive in algorithms] + [
+                    {"type": "cryptographic-asset", "bom-ref": "policy", "name": "policy", "cryptoProperties": {
+                        "assetType": "protocol", "protocolProperties": protocol}}]}
+        interface = {"bom-ref": "interface-1", "name": "listener", "interfaceType": "service", "uses": [],
+                     "endpointRoles": {"client": "a", "server": "b"}}
+        for named, state in (({"scannerElement": {"bom-ref": "policy"}}, "PASS"), ({}, "UNKN")):
+            answers = {"producer": {"name": "p", "timestamp": "2026-12-26T00:00:00Z"}, "subject": {"type": "product"},
+                       "lifecycleStage": "implemented", "coverage": "partial", "interfaces": [{**interface, **named}]}
+            with self.subTest(state), tempfile.TemporaryDirectory() as d:
+                files = {}
+                for name, doc in (("cbom.json", cbom), ("answers.json", answers)):
+                    files[name] = os.path.join(d, name)
+                    with open(files[name], "w", encoding="utf-8") as f:
+                        json.dump(doc, f)
+                (_, out, err), = direct([("scanner_to_profile.py", [
+                    "cbom.json", "answers.json", "out.json", "--profile", tools.PROFILE])], files)
+                for rule in ("I3", "I4", "I5"):
+                    self.assertRegex(out, r"\[%s\] interface-disclosure#%s " % (state, rule), err)
+
+
 class AnswersEndToEndTests(ServerCase):
     def setUp(self):
         helpers.require_sandbox(self)
