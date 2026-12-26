@@ -91,7 +91,7 @@ async function noHorizontalScroll(label) {
     return { sw: d.scrollWidth, cw: d.clientWidth, bw: document.body.scrollWidth,
              wide: [...document.querySelectorAll("body *")].filter(e => {
                const b = e.getBoundingClientRect();
-               return b.width > 0 && b.right > d.clientWidth + 1 && !e.closest("pre");
+               return b.width > 0 && b.right > d.clientWidth + 1 && !e.closest("pre") && e.checkVisibility();
              }).slice(0, 5).map(e => e.tagName + "#" + e.id + "." + e.className) }; })()`);
   check("no horizontal scroll: " + label, r.sw <= r.cw && r.bw <= r.cw && r.wide.length === 0,
         `scrollWidth ${r.sw}, clientWidth ${r.cw}${r.wide.length ? ", wide: " + r.wide.join(" ") : ""}`);
@@ -470,6 +470,56 @@ check("the second check of a product says what changed: only the policy, and exa
       changed.shown && changed.about.includes("The CBOM is the same, the answers file the same, your policy different, and the rules and tools the same.") &&
       summaries.length > 0 && JSON.stringify(changed.rows.slice().sort()) === JSON.stringify(summaries.slice().sort()), JSON.stringify([changed, summaries]));
 check("it says that it compares results and not the CBOMs", await js(`document.getElementById("changes-limit").checkVisibility()`));
+
+// Two versions of a CBOM, compared in the browser: what is gone, what is new, and nothing sent.
+const lab = (version, group) => ({ bomFormat: "CycloneDX", specVersion: "1.7", version: 1, components: [
+  { type: "application", name: "server", components: [{ type: "cryptographic-asset", name: group, "bom-ref": "k",
+    cryptoProperties: { assetType: "algorithm", algorithmProperties: { primitive: "kem" } } }] },
+  { type: "cryptographic-asset", name: "RSA", cryptoProperties: { assetType: "algorithm", algorithmProperties: { parameterSetIdentifier: "2048" } } },
+  { type: "cryptographic-asset", name: "leaf " + version, cryptoProperties: { assetType: "certificate" } },
+  { type: "cryptographic-asset", name: "TLS", cryptoProperties: { assetType: "protocol", protocolProperties: { type: "tls", version,
+    cipherSuites: [{ name: "TLS_AES_256_GCM_SHA384", tlsGroups: [group] }, null] } } }] });
+const badName = "<img src=x onerror=window.marked=1>";
+const newer = lab("1.2", badName);
+newer.components.push(newer.components[1]);
+const v20 = { specFormat: "CycloneDX", specVersion: "2.0", inventories: [{ components: lab("1.3", "X25519MLKEM768").components }] };
+for (const [name, doc] of Object.entries({ "earlier.cdx": lab("1.3", "X25519MLKEM768"), "newer.cdx": newer, "v20.cdx": v20, "empty.cdx": { components: [] } })) {
+  writeFileSync(join(shots, name + ".json"), JSON.stringify(doc));
+}
+writeFileSync(join(shots, "not-json.cdx.json"), "null");
+const compareStatus = `document.getElementById("compare-status").textContent`;
+const compared = (until) => waitFor(`${compareStatus}.includes(${JSON.stringify(until)})`, 10000);
+await js(`document.getElementById("cbom-file").value = ""`);
+await setFile("#earlier-file", join(shots, "earlier.cdx.json"));
+check("a comparison asks for the new CBOM", await compared("Now choose the CBOM of the new version"));
+await js(`performance.clearResourceTimings()`);
+await setFile("#cbom-file", join(shots, "newer.cdx.json"));
+await compared("No longer listed: 3. Newly listed: 3. Listed a different number of times: 1. The earlier file is not in your history.");
+const rowsCompared = await js(`[...document.querySelectorAll("#compare-table tbody tr")].map((r) => [...r.cells].map((c) => c.textContent))`);
+check("it lists what is gone, what is new and what is listed more often, without certificates, as text",
+      JSON.stringify(rowsCompared) === JSON.stringify([["Algorithm", "X25519MLKEM768", "1", "not listed"], ["Protocol", "tls 1.3", "1", "not listed"],
+        ["TLS group", "X25519MLKEM768", "1", "not listed"], ["Algorithm", badName, "not listed", "1"], ["Protocol", "tls 1.2", "not listed", "1"],
+        ["TLS group", badName, "not listed", "1"], ["Algorithm", "RSA 2048", "1", "2"]]) && !await js(`window.marked`), JSON.stringify(rowsCompared));
+check("it sends nothing", await js(`performance.getEntriesByType("resource").length`) === 0);
+for (const w of [320, 1280]) {
+  await viewport(w);
+  await js(`document.getElementById("compare-h").scrollIntoView()`);
+  await noHorizontalScroll(`a comparison at ${w}px`);
+  await shot(`05-compare-${w}`);
+}
+await setFile("#cbom-file", join(shots, "v20.cdx.json"));
+check("the same names in a 2.0 file are the same", await compared("Both files list the same names, the same number of times."));
+await setFile("#earlier-file", join(scannerFixtures, "source-scan-1.6.cdx.json"));
+check("it says when the earlier file was checked here", await compared("The earlier file was last checked here on 20"));
+await setFile("#cbom-file", join(shots, "not-json.cdx.json"));
+check("a file that is no CBOM is refused", await compared("is not a CycloneDX JSON document") && await js(`document.getElementById("compare-table").childElementCount`) === 0);
+await setFile("#cbom-file", join(shots, "empty.cdx.json"));
+await setFile("#earlier-file", join(shots, "empty.cdx.json"));
+check("two files without a name to compare are not called the same", await compared("so there is nothing to compare"));
+await js(`document.getElementById("to-compare").click()`);
+check("the report leads to the comparison", await js(`document.activeElement.id`) === "compare-h");
+await js(`document.getElementById("earlier-file").value = ""`);
+await setFile("#cbom-file", join(scannerFixtures, "source-scan-1.6.cdx.json"));
 for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`a run with a policy at ${w}px`); await shot(`05-policy-${w}`); }
 check("the history names the product", await js(`document.querySelector("#history-table tbody tr").textContent.includes("Product: my product")`));
 await setFile("#policy-file", join(shots, "file.policy.json"));
