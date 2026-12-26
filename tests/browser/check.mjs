@@ -104,6 +104,13 @@ async function shot(name) {
     clip: { x: 0, y: 0, width, height: Math.min(height, 12000), scale: 1 } });
   writeFileSync(join(shots, name + ".png"), Buffer.from(r.data, "base64"));
 }
+// A picture in the README: from a heading to the end of a part.
+async function readmeShot(name, from, to) {
+  const clip = await js(`(() => { const y = document.getElementById("${from}").getBoundingClientRect().top - 16;
+    return { x: 0, y: y + scrollY, width: innerWidth, height: document.getElementById("${to}").getBoundingClientRect().bottom - y + 16, scale: 1 }; })()`);
+  const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip });
+  writeFileSync(join(shots, `readme-${name}.png`), Buffer.from(r.data, "base64"));
+}
 // A value as source text for js().
 const lit = (value) => JSON.stringify(value).replace(/[<\u2028\u2029]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
 async function setFile(selector, path) {
@@ -237,6 +244,7 @@ for (const mode of ["light", "dark"]) {
       await view(name);
       await noHorizontalScroll(`${name}, ${mode}, at ${w}px`);
       if (w === 320 || w === 1280) await shot(`02-${name}-${mode}-${w}`);
+      if (name === "guide" && mode === "light" && w === 1280) await readmeShot("flow", "flow-h", "sandbox-line");
       if (name === "guide") {
         const pinned = await js(`(() => { scrollTo(0, 1e6); const t = document.getElementById("tabs").getBoundingClientRect();
           const on = document.elementFromPoint(t.left + 30, t.top + 20); const r = { y: scrollY, top: t.top, tab: !!on.closest("#tabs") }; scrollTo(0, 0); return r; })()`);
@@ -342,6 +350,7 @@ for (const [path, answersPath, starts, tools] of fixtureRuns) {
     await viewport(w);
     await noHorizontalScroll(`report (${file}) at ${w}px`);
     await shot(`03-report-${n}-${w}`);
+    if (n === 3 && w === 1280) await readmeShot("report", "report-h", "report-findings");
     await js(`document.querySelectorAll("#report-steps details").forEach((d) => { d.open = true; })`);
     await noHorizontalScroll(`report, opened (${file}) at ${w}px`);
     await js(`document.querySelectorAll("#report-steps details").forEach((d) => { d.open = false; })`);
