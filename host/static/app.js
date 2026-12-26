@@ -150,10 +150,15 @@ function answersSkeleton(cbom, now) {
   const offers = Object.fromEntries(protocols.map((c, i) => ["interface-" + (i + 1), offered(c)]).filter(([, o]) => o.length));
   const answers = {
     $comment: "Fill in every \"\" and delete what does not apply. interfaceType: management, service, interconnect, " +
-      "peer or storage. lifecycleStage: intended, implemented, configured or observed. coverage: all, all-external or " +
+      "peer or storage. lifecycleStage: what the CBOM was read from: implemented (source code or a build), configured " +
+      "(the configuration exported from a deployment) or observed (the running system). coverage: all, all-external or " +
       "partial. subject.type: product, deployment, service or system. subject.identifier: a package URL (pkg:...) for a " +
       "product, a tag URI (tag:...) for the others. absent: only if no interface is for management; the value says why: " +
-      "no-configuration-surface, configured-out-of-band, not-applicable-to-subject or not-reached. uses: which of these " +
+      "no-configuration-surface, configured-out-of-band, not-applicable-to-subject or not-reached. If whoever deploys the " +
+      "product chooses an interface's algorithms, leave its uses empty and add properties " +
+      JSON.stringify({ keyExchange: "deployment-defined", encryption: "deployment-defined", authentication: "deployment-defined" }) +
+      " and references " + JSON.stringify([{ context: "configuration-guidance", type: "documentation", url: "", accessProtocol: "web-page" }]) +
+      ". What nobody gives is recorded as unknown. uses: which of these " +
       "algorithms the interface uses: " + JSON.stringify(crypto.filter((c) => kind(c) === "algorithm").map(named)) +
       (Object.keys(offers).length ? ". The cipher suites in the CBOM say only what an interface can offer, so copy to " +
         "uses only what it uses: " + JSON.stringify(offers) : ""),

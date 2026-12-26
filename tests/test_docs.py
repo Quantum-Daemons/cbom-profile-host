@@ -1,6 +1,7 @@
 """The documents name the pkic/cbom commit the submodule pins, so that a bump
 of the submodule is seen in them too."""
 
+import json
 import os
 import re
 import unittest
@@ -17,6 +18,17 @@ class PinnedCommitTests(unittest.TestCase):
         for name in ("README.md", os.path.join("docs", "deploy.md")):
             with self.subTest(name):
                 self.assertIn(commit, helpers.read_text(os.path.join(helpers.REPO, name)))
+
+
+class StageTests(unittest.TestCase):
+    def test_the_page_names_the_stages_the_profile_accepts_and_no_other(self):
+        with open(os.path.join(helpers.config.DEFAULT_TOOLS_DIR, tools.PROFILE), encoding="utf-8") as f:
+            stages = json.load(f)["scope"]["lifecycleStages"]
+        static = os.path.join(helpers.REPO, "host", "static")
+        script, page = (helpers.read_text(os.path.join(static, n)) for n in ("app.js", "index.html"))
+        hint = re.search(r'lifecycleStage: what the CBOM(.*?)coverage: ', script, re.S).group(1)
+        self.assertEqual(re.findall(r"\b(intended|implemented|configured|observed)\b", hint), stages)
+        self.assertIn("<dt>" + ", ".join(stages) + "</dt>", page)
 
 
 class SettingsTests(unittest.TestCase):

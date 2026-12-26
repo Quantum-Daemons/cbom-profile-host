@@ -294,6 +294,10 @@
     <dl class="kv">
       <dt>Interface</dt><dd>A place where the product uses cryptography, such as a TLS listener or signed tokens.
         It is not a port: two layers on one port are two interfaces.</dd>
+      <dt>implemented, configured, observed</dt><dd>What the CBOM was read from: source code or a build, the configuration
+        exported from a deployment, or the running system. A CBOM has one of the three. A scan of source code does not
+        say what a deployment is set to or uses.</dd>
+      <dt>declared unknown</dt><dd>Nobody gave this item. That is an honest answer, but a MUST that is unknown is not met.</dd>
       <dt>MUST, SHOULD, MAY</dt><dd>How strongly the profile asks for an item. Only a MUST that is not met makes
         the CBOM not conform.</dd>
       <dt>Conforms</dt><dd>The CBOM states everything the profile requires. It does not say that the statements are
