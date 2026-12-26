@@ -338,6 +338,7 @@ for (const [path, answersPath, starts, tools] of fixtureRuns) {
   const glance = await js(`[...document.querySelectorAll("#report-table tbody tr")].map(r => [...r.cells].map(c => c.textContent).join(": "))`);
   check(`the table at the top has one line per step, with its counts (${file})`, glance.length === tools.length - 1 && glance.some((g) => g.startsWith(PROFILE + ": ") && /not met: MUST \d+, SHOULD \d+, MAY \d+$/.test(g)), glance.join(" | "));
   // The page moves focus once it has reloaded the history.
+  check(`only an evaluated run has a record (${file})`, await js(`document.getElementById("record-print").hidden === ${starts === notAssessed} && (document.getElementById("record").childElementCount === 0) === ${starts === notAssessed}`));
   check(`focus moves to the report (${file})`, await waitFor(`document.activeElement.id === "report-h"`, 10000));
   // The page reloads the history after it says "Done".
   await waitFor(`document.querySelectorAll("#history-table tbody tr").length === ${n}`, 10000);
@@ -530,6 +531,18 @@ check("the report leads to the comparison", await js(`document.activeElement.id`
 await js(`document.getElementById("earlier-file").value = ""`);
 await setFile("#cbom-file", join(scannerFixtures, "source-scan-1.6.cdx.json"));
 for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`a run with a policy at ${w}px`); await shot(`05-policy-${w}`); }
+// The record for paper: this run and nothing else of the page.
+const record = await js(`({ shown: !document.getElementById("record-print").hidden, text: document.getElementById("record").textContent,
+  onScreen: document.getElementById("record").checkVisibility(), sha: document.querySelector("#report-head .mono").textContent })`);
+check("a run can be printed as a record: the file, what it states, the check, and what it does not show",
+      record.shown && !record.onScreen && ["CBOM record: my product", "source-scan-1.6.cdx.json", "CycloneDX 1.6, JSON", record.sha, "pkic.example.interface-disclosure",
+        "MUST 0, SHOULD 5, MAY 7", "the producer's own policy", "It is not a certificate", "What this does not show"].every((t) => record.text.includes(t)), record.text.slice(0, 200));
+await send("Emulation.setEmulatedMedia", { media: "print" });
+check("on paper there is only the record", await js(`document.getElementById("record").checkVisibility() &&
+  [...document.body.children].every((e) => e.id === "record" || !e.checkVisibility())`));
+await send("Emulation.setEmulatedMedia", { media: "" });
+const pdf = Buffer.from((await send("Page.printToPDF", { paperWidth: 8.27, paperHeight: 11.69 })).data, "base64").toString("latin1");
+check("the record of the example takes one or two pages of A4", [1, 2].includes((pdf.match(/\/Type\s*\/Page[^s]/g) || []).length));
 check("the history names the product", await js(`document.querySelector("#history-table tbody tr").textContent.includes("Product: my product")`));
 await setFile("#policy-file", join(shots, "file.policy.json"));
 await js(`document.getElementById("run-form").requestSubmit()`);
