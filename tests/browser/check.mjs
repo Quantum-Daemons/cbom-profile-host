@@ -538,6 +538,10 @@ check("a run can be printed as a record: the file, what it states, the check, an
       record.shown && !record.onScreen && ["CBOM record: my product", "source-scan-1.6.cdx.json", "CycloneDX 1.6, JSON", record.sha, "pkic.example.interface-disclosure",
         "MUST 0, SHOULD 5, MAY 7", "the producer's own policy", "It is not a certificate", "What this does not show"].every((t) => record.text.includes(t)), record.text.slice(0, 200));
 await send("Emulation.setEmulatedMedia", { media: "print" });
+const makers = await js(`JSON.stringify([{}, { metadata: { tools: [{ vendor: "v", name: "old", version: "1" }, null] } },
+  { metadata: { tools: { components: [{ name: "scan", version: "2" }, { name: "bare" }], services: [{ name: "svc" }] } } }, { metadata: { tools: "x" } }].map(madeWith))`);
+check("the record names the tools the CBOM names, in both forms CycloneDX has, and says when it names none",
+      makers === '["none given","old 1","scan 2, bare, svc","none given"]' && record.text.includes("Made with, as it saysnone given"), makers);
 check("on paper there is only the record", await js(`document.getElementById("record").checkVisibility() &&
   [...document.body.children].every((e) => e.id === "record" || !e.checkVisibility())`));
 await send("Emulation.setEmulatedMedia", { media: "" });

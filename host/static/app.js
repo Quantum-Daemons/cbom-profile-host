@@ -440,6 +440,14 @@ async function productId(name) {
   return r.data.product.id;
 }
 
+// What a CBOM names as the tools that made it: a list up to CycloneDX 1.4, components and services since.
+function madeWith(cbom) {
+  const tools = (cbom.metadata || {}).tools;
+  const names = (Array.isArray(tools) ? tools : [...array((tools || {}).components), ...array((tools || {}).services)])
+    .map((t) => [(t || {}).name, (t || {}).version].filter(Boolean).join(" ")).filter(Boolean);
+  return names.join(", ") || "none given";
+}
+
 // The last run as a record, for the browser to print or save as a PDF: the file's own data and the tools' own words.
 // It is made here and never sent.
 function renderRecord(r, file, text) {
@@ -453,6 +461,7 @@ function renderRecord(r, file, text) {
   kv(facts, "File", file.name);
   kv(facts, "Format", [doc.bomFormat || doc.specFormat, doc.specVersion].join(" ") + ", JSON");
   kv(facts, "Date in the CBOM", (doc.metadata || {}).timestamp || "none given");
+  kv(facts, "Made with, as it says", madeWith(doc));
   kv(facts, "Serial number, version", [doc.serialNumber || "none given", doc.version].filter(Boolean).join(", "));
   kv(facts, "SHA-256", el("span", r.sha256, "mono"));
   if (r.answersSha256) kv(facts, "SHA-256 of the answers file", el("span", r.answersSha256, "mono"));
