@@ -522,6 +522,20 @@ const byProperty = await js(`(() => { const p = (name, value) => ({ name: "pkic:
 check("a comparison reads what the profile's properties state for a service and a protocol", byProperty === JSON.stringify([
   [["Key exchange, supported", "X25519MLKEM768", 1, 0], ["Key exchange, in use", "X25519MLKEM768", 1, 0], ["Key exchange, supported", "X448", 0, 1], ["Key exchange, in use", "X448", 0, 1]],
   [["Authentication, supported", "X25519MLKEM768", 1, 0], ["Authentication, supported", "X448", 0, 1]]]), byProperty);
+// The later 2.0 drafts name a protocol's options in its composition: a name, a suite with its algorithms, a protocol or a link.
+const byComposition = await js(`(() => { const cbom = (aes, group, linked) => ({ inventories: [{ components: [
+    { type: "cryptographic-asset", refId: "a1", name: linked, cryptoProperties: { assetType: "certificate" } },
+    { type: "cryptographic-asset", refId: "t", name: "IKE", cryptoProperties: { assetType: "protocol", protocolProperties: { type: "ike", version: "2", composition: [
+      { role: "encryption", algorithmSet: [{ name: "ENCR_AES_GCM_16", identifier: "20", algorithms: [aes, null] }] },
+      { role: "key-exchange", algorithmSet: ["x25519", group, null] }, { role: "signature", algorithmSet: [{ ref: "a1" }] },
+      { algorithmSet: [{ protocol: "esp", version: "3" }] }, null] } } }] }] });
+  const names = cryptoNames(cbom("AES-256", "ML-KEM-768", "Ed25519"));
+  return JSON.stringify([[...names.keys()].map((k) => JSON.parse(k)), namesChanged(names, cryptoNames(cbom("AES-128", "x448", "RSA")))]); })()`);
+check("a comparison reads the options of a protocol's composition, with the algorithms of a suite", byComposition === JSON.stringify([
+  [["Protocol", "ike 2"], ["Protocol option, encryption", "ENCR_AES_GCM_16 (AES-256)"], ["Protocol option, key-exchange", "x25519"],
+    ["Protocol option, key-exchange", "ML-KEM-768"], ["Protocol option, signature", "Ed25519"], ["Protocol option", "esp 3"]],
+  [["Protocol option, encryption", "ENCR_AES_GCM_16 (AES-256)", 1, 0], ["Protocol option, key-exchange", "ML-KEM-768", 1, 0], ["Protocol option, signature", "Ed25519", 1, 0],
+    ["Protocol option, encryption", "ENCR_AES_GCM_16 (AES-128)", 0, 1], ["Protocol option, key-exchange", "x448", 0, 1], ["Protocol option, signature", "RSA", 0, 1]]]), byComposition);
 const compareStatus = `document.getElementById("compare-status").textContent`;
 const compared = (until) => waitFor(`${compareStatus}.includes(${JSON.stringify(until)})`, 10000);
 await js(`document.getElementById("cbom-file").value = ""`);
