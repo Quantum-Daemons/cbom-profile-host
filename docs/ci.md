@@ -38,6 +38,23 @@ jobs:
             ([.steps[] | select(.tool | startswith("validate")).exit] | all(. == 0))' report.json > /dev/null
 ```
 
+To keep a one-page record of the check with each release, copy
+[`examples/record.jq`](../examples/record.jq) into your repository and add a step.
+It makes the record from the reply and your CBOM; nothing more is sent:
+
+```yaml
+      - name: Attach a record of the check to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -r --slurpfile cbom cbom.json --arg title "$GITHUB_REPOSITORY $GITHUB_REF_NAME" \
+            -f record.jq report.json > cbom-record.md
+          gh release upload "$GITHUB_REF_NAME" cbom-record.md
+```
+
+Uploading needs `contents: write` in place of `contents: read`.
+
 - Without an answers file, leave out `--rawfile answers` and `answers`. A CBOM
   that declares no interfaces is then not assessed, and the job fails.
 - To judge the algorithms by a policy of your own, add
@@ -50,6 +67,7 @@ jobs:
   nothing of the CBOM. A check that a tool refused does not count as the last one.
 - `report.json` holds the tools' whole output, unchanged. It is not kept by the
   service: keep it in your CI if you want to compare runs.
+- To let the reader of such a record confirm the check with the service, share it: the History tab gives it a page of its own.
 - A token can run checks and read your history, account details, products and
   billing record. It cannot change or delete anything. Revoke it in the
   Account tab.

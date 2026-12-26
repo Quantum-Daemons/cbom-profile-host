@@ -5,7 +5,7 @@ not legal advice; the privacy notice is pending review by a professional
 before paid service opens.
 """
 
-TERMS_VERSION = "2026-12-25f"
+TERMS_VERSION = "2026-12-26a"
 SITE = "https://cbom-profile.daemons.jp"
 
 
@@ -32,6 +32,9 @@ and nothing is charged unless you order it.</li>
 the tool commit, each tool's exit status and the counts read from its output, also for each rule of the profile. Uploaded files are deleted
 once the run has been read. Evaluation history can be deleted by the account holder; the billing record
 (counts, result type and account) remains and holds no CBOM, answers file, policy or SHA-256.</li>
+<li>If you share a check, anyone with its link can read the date, the SHA-256 of its CBOM and answers file, the rules'
+version, whether it conforms and how many rules were not met, until you stop sharing it or its entry is deleted.
+The page is not a certificate.</li>
 <li>Retention: history entries are kept for 365 days by default; an account may choose a shorter period.
 The billing record is kept separately for the operator's tax and accounting needs.</li>
 <li>The service reports the pinned pkic/cbom tools' output. It does not give migration advice, ranking or a
@@ -86,7 +89,8 @@ server in front of it keeps no access log. An error entry of that server can con
 which it does not send to us.</p>
 <h3>Who else sees it</h3>
 <p>The service runs on a server we rent from a hosting company in Japan. We do not sell personal data, use it for
-advertising, load third-party analytics or pass it on, unless the law requires us to.</p>
+advertising, load third-party analytics or pass it on, unless the law requires us to. A check that you share can be
+read by anyone with its link, as the terms say; the page names neither you nor your organization.</p>
 <h3>Your choices</h3>
 <p>On the page you can correct your details, delete history entries, download the history, shorten how long it is
 kept, revoke tokens and close the account. To ask what we hold about you, or to have it corrected or deleted, write

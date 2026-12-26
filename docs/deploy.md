@@ -117,6 +117,8 @@ the SHA-256 of the CBOM, the answers file and the policy, the date, the tool com
 the result type, the request id, and each tool's exit status (and
 `timedOut` when the step timeout stopped it), with the counts (of items not met by level and by rule of the profile, and by status of the policy) read from the
 validator's `--json` report and the policy evaluator's summary.
+An entry its account shares also holds `share`, the 128-bit random id of its public page.
+`POST /api/history/<request id>/share` makes it, for an evaluated run only, and `DELETE` ends it.
 
 `Idempotency-Key`, the billing ledger, plans, credits and API tokens are in
 [`billing.md`](billing.md).
@@ -168,9 +170,9 @@ apply.
 
 | Who | May | May not |
 |---|---|---|
-| Nobody logged in | read the page, `/legal`, `/healthz` and `/readyz`, log in, use an invite | anything under `/api/` (401) |
+| Nobody logged in | read the page, `/legal`, `/healthz` and `/readyz`, log in, use an invite, read a check whose link they have (`/api/shared/<id>`) | anything else under `/api/` (401) |
 | A session | everything of its own account | anything of another account: a product's or a token's id of another account is answered like one that does not exist (404) |
-| An API token | run checks, and read its account's details, status, history, products and billing record | change or delete anything, or make a token (403) |
+| An API token | run checks, and read its account's details, status, history, products and billing record | change, share or delete anything, or make a token (403) |
 | The operator, on the host only | make an account and its invite, record the check of the Foreign User List, make and delete tokens, close an account | read a CBOM, which is deleted after its run |
 
 ## Users

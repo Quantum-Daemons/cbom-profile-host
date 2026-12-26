@@ -396,6 +396,9 @@ class App:
             token = self._token(environ)
             self.sessions.drop(token)
             return _json(200, {"ok": True}, [("Set-Cookie", self._cookie("", 0))])
+        if path.startswith("/api/shared/"):
+            self._require(method, "GET", environ)
+            return self.shared(path[len("/api/shared/"):])
         if path.startswith("/api/"):
             auth = self._auth(environ)
             if auth is None:
@@ -413,6 +416,15 @@ class App:
             body["reasons"] = reasons
             return _json(503, body, [("Retry-After", str(self.cfg.retry_after_seconds))])
         return _json(200, body)
+
+    def shared(self, page_id):
+        """What a check's public page shows, to anyone with its link: nothing that names the account, a file or an algorithm."""
+        entry = self.history.shared(page_id) or {}
+        check = next((s for s in entry.get("steps", []) if s["tool"] == tools.VALIDATE and "failedRows" in s), None)
+        if check is None:
+            raise HTTPError(404, "There is no such page. The check may have been deleted, or is no longer shared.")
+        return _json(200, {**{k: entry[k] for k in ("date", "sha256", "answersSha256", "toolCommit") if k in entry},
+                           "conforms": check.get("exit") == 0, "notMet": check["failedRows"]})
 
     def synthetic_check(self):
         """A built-in synthetic evaluation for monitoring; no history or ledger row."""
@@ -465,8 +477,14 @@ class App:
             return _json(200, {"entries": self.history.list(name)},
                          [("Content-Disposition", 'attachment; filename="history.json"')])
         if path.startswith("/api/history/"):
-            self._require(method, "DELETE", environ)
             raw = path[len("/api/history/"):]
+            if raw.endswith("/share"):
+                self._require(method, "DELETE" if method == "DELETE" else "POST", environ)
+                page = self.history.share(name, raw[:-len("/share")], method == "POST")
+                if page is None:
+                    raise HTTPError(404, "no such evaluated check", "input_rejected")
+                return _json(200, {"share": page or None})
+            self._require(method, "DELETE", environ)
             if not re.fullmatch(r"[0-9]{1,9}|r[0-9a-f]{24}", raw):
                 raise HTTPError(400, "a history row is named by its number or its request id", "input_rejected")
             if not self.history.delete_one(name, int(raw) if raw.isdigit() else raw):
