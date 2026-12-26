@@ -118,7 +118,15 @@ function cryptoNames(cbom) {
     }
   }
   const places = array(cbom.inventories).length ? cbom.inventories : [cbom];
-  for (const c of cryptoAssets(places.flatMap((i) => array((i || {}).components)))) {
+  const assets = cryptoAssets(places.flatMap((i) => array((i || {}).components)));
+  const nameOf = new Map(assets.map((c) => [c.refId || c["bom-ref"], c.name]));
+  // An option of a 2.0 protocol's composition: a name, or an object that names an algorithm, a suite or a protocol.
+  const option = (o) => {
+    if (!o || typeof o !== "object") return o;
+    const made = array(o.algorithms).map(option).filter(Boolean).join(" + ");
+    return [o.name || o.identifier || o.protocol || nameOf.get(o.ref) || o.ref, o.version, made && "(" + made + ")"].filter(Boolean).join(" ");
+  };
+  for (const c of assets) {
     const crypto = c.cryptoProperties || {};
     if (crypto.assetType === "algorithm") {
       const a = crypto.algorithmProperties || {};
@@ -132,6 +140,9 @@ function cryptoNames(cbom) {
         add("Cipher suite", (s || {}).name);
         for (const g of array((s || {}).tlsGroups)) add("TLS group", g);
         for (const g of array((s || {}).tlsSignatureSchemes)) add("TLS signature scheme", g);
+      }
+      for (const slot of array(p.composition)) {
+        for (const o of array((slot || {}).algorithmSet)) add(["Protocol option", slot.role].filter(Boolean).join(", "), option(o));
       }
       for (const [type, transforms] of Object.entries(p.ikev2TransformTypes || {})) {
         for (const t of array(transforms)) add("IKEv2 " + type, (t || {}).name || (t || {}).group);

@@ -186,6 +186,22 @@ def _max_depth(doc, limit):
     return False
 
 
+def _newer_draft(doc):
+    """Whether a 2.0 document is of a later draft than the tools read: refId replaced bom-ref on 30 October 2026, and a
+    protocol's composition its cipherSuites on 23 December. The tools would fail it on rules it meets."""
+    stack = [doc]
+    while stack:
+        obj = stack.pop()
+        if isinstance(obj, dict):
+            protocol = obj.get("protocolProperties")
+            if "refId" in obj or isinstance(protocol, dict) and "composition" in protocol:
+                return True
+            stack.extend(obj.values())
+        elif isinstance(obj, list):
+            stack.extend(obj)
+    return False
+
+
 def _validate_cbom_shape(doc):
     def fail(what, want):
         raise HTTPError(422, "the CBOM's %s must be %s" % (what, want), "input_rejected")
@@ -206,6 +222,10 @@ def _validate_cbom_shape(doc):
     for key in ("declarations", "definitions"):
         if key in doc and not isinstance(doc[key], dict):
             fail(key, "a JSON object")
+    if doc.get("specVersion") == "2.0" and _newer_draft(doc):
+        raise HTTPError(422, "this CycloneDX 2.0 file follows a later draft than the one of 23 October 2026, which the PKI "
+                        "Consortium group's tools read: it has refId, or a protocol's composition. Send the CBOM as "
+                        "CycloneDX 1.6 or 1.7", "input_rejected")
     if "inventories" in doc:
         inv = doc["inventories"]
         if not isinstance(inv, list):
@@ -216,11 +236,6 @@ def _validate_cbom_shape(doc):
             for key in ("components", "services"):
                 if key in item and not isinstance(item[key], list):
                     fail("inventories[].%s" % key, "a JSON array")
-                # The tools read the 2.0 draft of 23 October 2026; read by them, a later one fails rules it meets.
-                if any(isinstance(c, dict) and "refId" in c and "bom-ref" not in c for c in item.get(key, [])):
-                    raise HTTPError(422, "this CycloneDX 2.0 file names its parts with refId, as the draft does since "
-                                    "30 October 2026; the PKI Consortium group's tools still read bom-ref. Send the "
-                                    "CBOM as CycloneDX 1.6 or 1.7", "input_rejected")
 
 
 def _no_interfaces(steps):

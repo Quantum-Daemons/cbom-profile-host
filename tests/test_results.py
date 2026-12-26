@@ -276,12 +276,20 @@ class ResultsThroughTheServerTests(ServerCase):
             self.assertEqual((status, data["error"]), (422, "the CBOM's %s must be a JSON object" % key))
 
     def test_a_newer_draft_of_2_0_is_refused_and_not_misjudged(self):
-        # CycloneDX/specification#1113 renamed bom-ref to refId; the pinned tools read the draft before it.
-        asset = {"type": "cryptographic-asset", "name": "TLS"}
-        for name, status in (("refId", 422), ("bom-ref", 200)):
-            doc = {"specFormat": "CycloneDX", "specVersion": "2.0", "inventories": [{"components": [{**asset, name: "tls"}]}]}
-            got, _, data = self.post(json.dumps(doc).encode())
-            self.assertEqual((got, "refId" in str(data.get("error"))), (status, name == "refId"), data)
+        # refId replaced bom-ref (CycloneDX/specification#1113), then composition the cipherSuites (#1213).
+        def protocol(**k):
+            return {"type": "cryptographic-asset", "name": "TLS", "cryptoProperties": {"assetType": "protocol", "protocolProperties": k}}
+        tls = protocol(type="tls", cipherSuites=[{"name": "TLS_AES_256_GCM_SHA384"}])
+        nested = {"type": "application", "name": "a", "bom-ref": "a", "components": [{**tls, "refId": "tls"}]}
+        for doc, status in (({"inventories": [{"components": [{**tls, "refId": "tls"}]}]}, 422),
+                            ({"inventories": [{"components": [nested]}]}, 422),
+                            ({"definitions": {"components": [{**tls, "refId": "tls"}]}}, 422),
+                            ({"inventories": [{"components": [protocol(type="tls", composition=[])]}]}, 422),
+                            ({"inventories": [{"components": [{**tls, "bom-ref": "tls"}]}]}, 200),
+                            ({"inventories": [{"components": [{**tls, "cryptoProperties": {"protocolProperties": 1}}]}]}, 200)):
+            with self.subTest(doc=doc):
+                got, _, data = self.post(json.dumps({"specFormat": "CycloneDX", "specVersion": "2.0", **doc}).encode())
+                self.assertEqual((got, "later draft" in str(data.get("error"))), (status, status == 422), data)
 
     def test_forged_text_in_a_cbom_does_not_change_the_result(self):
         # The converter prints each element whose name evidence it drops, by
