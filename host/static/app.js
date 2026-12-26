@@ -430,7 +430,51 @@ async function productId(name) {
   return r.data.product.id;
 }
 
+// The last run as a record, for the browser to print or save as a PDF: the file's own data and the tools' own words.
+// It is made here and never sent.
+function renderRecord(r, file, text) {
+  const verdict = parsed(r.steps, "validate_cbom.py");
+  if (r.result !== "evaluated" || !verdict || !verdict.report) return;
+  const report = verdict.report, doc = JSON.parse(text);
+  const rows = [...report.product, ...report.references, ...report.interfaces.flatMap((i) => i.rows)];
+  const unmet = (level) => rows.filter((x) => x.ok === false && x.level === level);
+  const policy = parsed(r.steps, "evaluate_policy.py");
+  const facts = el("dl", null, "kv"), check = el("dl", null, "kv");
+  kv(facts, "File", file.name);
+  kv(facts, "Format", [doc.bomFormat || doc.specFormat, doc.specVersion].join(" ") + ", JSON");
+  kv(facts, "Date in the CBOM", (doc.metadata || {}).timestamp || "none given");
+  kv(facts, "Serial number, version", [doc.serialNumber || "none given", doc.version].filter(Boolean).join(", "));
+  kv(facts, "SHA-256", el("span", r.sha256, "mono"));
+  if (r.answersSha256) kv(facts, "SHA-256 of the answers file", el("span", r.answersSha256, "mono"));
+  if (r.policySha256) kv(facts, "SHA-256 of the producer's policy", el("span", r.policySha256, "mono"));
+  kv(check, "Date (UTC)", r.date);
+  kv(check, "Profile", verdict.profile + ", an example profile of the PKI Consortium's CBOM working group");
+  kv(check, "Rules and tools", "github.com/pkic/cbom at " + r.toolCommit);
+  kv(check, "Result", verdict.conforms ? "conforms" : "does not conform");
+  kv(check, "Not met", ["MUST", "SHOULD", "MAY"].map((l) => l + " " + unmet(l).length).join(", "));
+  for (const x of unmet("MUST")) kv(check, x.id.split("#").pop(), (x.description || x.attribute) + ": " + x.detail);
+  const says = el("dl", null, "kv");
+  for (const x of report.product) kv(says, x.description, x.detail);
+  const parts = [el("h1", "CBOM record: " + (products.find((p) => p.id === (r.history || {}).productId) || { name: file.name }).name),
+    el("p", "Prepared by " + (account.company || "the producer") + " from its own CBOM, with CBOM Profile Check. It is not a certificate, " +
+      "and not issued or endorsed by the PKI Consortium."),
+    el("h2", "The CBOM"), facts, el("h2", "What it states, as the tool reads it"), says, el("h2", "The check"), check];
+  if (policy && policy.findings.length) {
+    const own = r.policySha256 ? "the producer's own policy" : "the working group's example policy";
+    parts.push(el("h2", "The algorithms its interfaces declare"),
+      table("Status by " + own + ", on " + policy.evaluationDate + ".", ["Interface", "Used for", "Algorithm", "Status", "Next change"],
+        policy.findings.map((f) => [f.interface, f.attribute, f.value, f.status,
+          f.nextTransition ? f.nextTransition.status + " after " + f.nextTransition.after : "none given"])));
+  }
+  parts.push(el("h2", "What this does not show"), el("p", "Whether the CBOM is complete or true, or whether the software does what it states. " +
+    "Interfaces and algorithms that the CBOM does not declare were not assessed. To repeat the check, run the tools named above on the same file."));
+  byId("record").replaceChildren(...parts);
+  byId("record-print").hidden = false;
+}
+
 function renderSteps(r) {
+  byId("record-print").hidden = true;  // until this run has a record of its own
+  byId("record").replaceChildren();
   const head = byId("report-head");
   head.replaceChildren();
   const warn = byId("report-warning");
@@ -744,10 +788,11 @@ document.addEventListener("DOMContentLoaded", () => {
     ev.preventDefault();
     const f = ev.target.elements;
     const msg = byId("details-error");
+    const agreed = f.terms.checked;  // read before the first request: loadAccount() clears the box when it ends
     byId("details-status").textContent = msg.textContent = "";
     let r = await api("PATCH", "/api/account", { company: f.company.value, location: f.place.value,
       country: f.country.value, purpose: f.purpose.value });
-    if (r.status === 200 && f.terms.checked) r = await api("POST", "/api/account/consent", { version: account.current });
+    if (r.status === 200 && agreed) r = await api("POST", "/api/account/consent", { version: account.current });
     if (r.status !== 200) { msg.textContent = (r.data && r.data.error) || ("HTTP " + r.status); return; }
     const s = await api("GET", "/api/status");
     await loadAccount();
@@ -804,6 +849,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   for (const id of ["earlier-file", "cbom-file"]) byId(id).addEventListener("change", compareFiles);
+  byId("record-print").addEventListener("click", () => print());
   byId("to-compare").addEventListener("click", (ev) => { ev.preventDefault(); byId("compare-h").focus(); });
 
   byId("answers-start").addEventListener("click", async () => {
@@ -829,11 +875,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const status = byId("run-status");
     const button = byId("run-button");
     const named = f.product.value.trim();
+    const file = f.cbom.files[0];  // the field may hold another one by the time the answer comes
     msg.textContent = "";
     status.textContent = "Running the check…";
     button.disabled = true;
     try {
-      const cbom = await readBase64(f.cbom.files[0]);
+      const cbom = await readBase64(file);
       const answers = f.answers.files.length ? await readBase64(f.answers.files[0]) : null;
       const policy = f.policy.files.length ? await readBase64(f.policy.files[0]) : null;
       const product = await productId(named);
@@ -844,6 +891,7 @@ document.addEventListener("DOMContentLoaded", () => {
         msg.textContent = "This repeats request " + r.data.requestId + "; nothing was run.";
       } else if (r.status === 200) {
         renderSteps(r.data);
+        renderRecord(r.data, file, await file.text());
         status.textContent = (r.data.result === "evaluated"
           ? "Done." : resultText(r.data) + ".") + " The report is below.";
         await loadProducts();
