@@ -146,8 +146,15 @@ function answersSkeleton(cbom, now) {
   // what it uses, so they are shown to the producer and never filled in.
   const offered = (c) => [...new Set(array((c.cryptoProperties.protocolProperties || {}).cipherSuites)
     .flatMap((s) => array((s || {}).algorithms)))].filter((r) => r && algorithms.has(r)).map((r) => ({ "bom-ref": r }));
+  // The algorithms the protocol itself points to. The profile reads these as in use by the interface that names it.
+  const linked = (c) => {
+    const p = c.cryptoProperties.protocolProperties || {};
+    return [...new Set([...array(p.cryptoRefArray), ...array(p.relatedCryptographicAssets).map((r) => (r || {}).ref)])]
+      .filter((r) => algorithms.has(r)).map((r) => ({ "bom-ref": r }));
+  };
   const protocols = crypto.filter((c) => kind(c) === "protocol");
-  const offers = Object.fromEntries(protocols.map((c, i) => ["interface-" + (i + 1), offered(c)]).filter(([, o]) => o.length));
+  const each = (read) => Object.fromEntries(protocols.map((c, i) => ["interface-" + (i + 1), read(c)]).filter(([, o]) => o.length));
+  const offers = each(offered), links = each(linked);
   const answers = {
     $comment: "Fill in every \"\" and delete what does not apply. interfaceType: management, service, interconnect, " +
       "peer or storage. lifecycleStage: what the CBOM was read from: implemented (source code or a build), configured " +
@@ -158,7 +165,10 @@ function answersSkeleton(cbom, now) {
       "product chooses an interface's algorithms, leave its uses empty and add properties " +
       JSON.stringify({ keyExchange: "deployment-defined", encryption: "deployment-defined", authentication: "deployment-defined" }) +
       " and references " + JSON.stringify([{ context: "configuration-guidance", type: "documentation", url: "", accessProtocol: "web-page" }]) +
-      ". What nobody gives is recorded as unknown. uses: which of these " +
+      ". What nobody gives is recorded as unknown. " +
+      (Object.keys(links).length ? "The CBOM links these algorithms to a protocol, and the profile reads them as used by " +
+        "the interface that names it: " + JSON.stringify(links) + ". If a scan shows only that it can use them, delete that " +
+        "interface's scannerElement. " : "") + "uses: which of these " +
       "algorithms the interface uses: " + JSON.stringify(crypto.filter((c) => kind(c) === "algorithm").map(named)) +
       (Object.keys(offers).length ? ". The cipher suites in the CBOM say only what an interface can offer, so copy to " +
         "uses only what it uses: " + JSON.stringify(offers) : ""),

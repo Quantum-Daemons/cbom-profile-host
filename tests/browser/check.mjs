@@ -387,6 +387,14 @@ const suites = await js(`(() => { const alg = (r) => ({ type: "cryptographic-ass
   return JSON.stringify([a.interfaces.map((i) => i.uses), a.$comment.split("only what it uses: ")[1]]); })()`);
 check("it shows what the cipher suites offer and never fills it in as used",
       suites === JSON.stringify([[[], []], '{"interface-1":[{"bom-ref":"kem"},{"bom-ref":"aes"}]}']), suites);
+// A protocol that points to its algorithms: 1.6's array, 1.7's and 2.0's objects, a ref twice and one that is no algorithm.
+const links = await js(`(() => { const alg = (r) => ({ type: "cryptographic-asset", name: r, "bom-ref": r, cryptoProperties: { assetType: "algorithm" } });
+  const proto = (r, protocolProperties) => ({ type: "cryptographic-asset", name: r, "bom-ref": r, cryptoProperties: { assetType: "protocol", protocolProperties } });
+  const note = (components) => answersSkeleton({ components }, "now").$comment.match(/the interface that names it: (.*?)\\. If a scan/);
+  return JSON.stringify([(note([alg("kem"), alg("aes"), proto("old", { cryptoRefArray: ["kem", "old", "kem"] }), proto("plain", {}),
+    proto("new", { relatedCryptographicAssets: [{ type: "algorithm", ref: "aes" }, null] })]) || [])[1], note([alg("kem"), proto("plain", {})])]); })()`);
+check("it warns where the CBOM links algorithms to a protocol, which the profile reads as in use",
+      links === JSON.stringify(['{"interface-1":[{"bom-ref":"kem"}],"interface-3":[{"bom-ref":"aes"}]}', null]), links);
 const subjects = JSON.parse(await js(`JSON.stringify([
   { metadata: { component: { name: "a" } } }, { metadata: { component: { name: "a", purl: "pkg:generic/a@1", properties: [{ name: "pkic:profile:subjectType", value: "product" }] } } },
   { inventories: [{ subject: { name: "a", identifiers: [{}] }, components: [{ type: "cryptographic-asset", name: "TLS", cryptoProperties: { assetType: "protocol" } }] }] },
