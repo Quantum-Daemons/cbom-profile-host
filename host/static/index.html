@@ -86,6 +86,24 @@
   <p id="invite-error" class="error" role="alert"></p>
 </section>
 
+<section id="shared" aria-labelledby="shared-h" hidden>
+  <h2 id="shared-h" tabindex="-1">A shared check of a CBOM</h2>
+  <p id="shared-error" class="error" role="alert"></p>
+  <div id="shared-check" hidden>
+    <p>Whoever ran this check shares its result here. Anyone with the link can read it.</p>
+    <dl id="shared-facts" class="kv"></dl>
+    <div class="field">
+      <label for="shared-file">Do you have the same CBOM?</label>
+      <p id="shared-hint" class="hint">Choose your copy. Your browser compares its SHA-256; the file is not sent.</p>
+      <input id="shared-file" type="file" aria-describedby="shared-hint">
+    </div>
+    <p id="shared-status" role="status"></p>
+    <p>The result says what the CBOM states, together with the answers file if one is listed. It does not say whether that is
+      complete or true. This page is not a certificate, and the PKI Consortium neither issued nor endorsed it. To repeat the
+      check, run the tools named above on the same file.</p>
+  </div>
+</section>
+
 <div id="app" hidden>
 <div id="view-check">
   <section aria-labelledby="run-h">
@@ -178,6 +196,8 @@
     <h2 id="history-h" tabindex="-1">History</h2>
     <p id="retention"></p>
     <p id="rules-changed" class="status-line warn" hidden></p>
+    <p>Share gives one check a page that anyone with its link can read: the date, the SHA-256 of the files, the rules' version,
+      the result and how many rules were not met. It names no product, file or algorithm, and not you.</p>
     <p id="history-empty">No checks yet. <a href="#check">Check a CBOM</a></p>
     <table id="history-table" hidden>
       <caption class="visually-hidden">Your checks, newest first</caption>

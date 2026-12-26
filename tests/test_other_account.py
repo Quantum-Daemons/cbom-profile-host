@@ -54,6 +54,8 @@ class OtherAccount(helpers.ServerCase):
             ("GET", "/api/products", None), ("GET", "/api/products/%s/history" % i["product"], None),
             ("GET", "/api/tokens", None),
             ("POST", "/api/evaluate", {"cbom": cbom, "answers": None, "product": i["product"]}),
+            ("POST", "/api/history/%s/share" % i["run"], None), ("DELETE", "/api/history/%s/share" % i["run"], None),
+            ("GET", "/api/shared/" + i["run"], None),
             ("DELETE", "/api/history/" + i["run"], None),
             ("DELETE", "/api/products/" + i["product"], None),
             ("DELETE", "/api/tokens/" + i["token"], None),
@@ -84,7 +86,7 @@ class OtherAccount(helpers.ServerCase):
                 if any(v in path for v in self.ids.values()):
                     self.assertEqual(status, 404, answer)
                     refused += 1
-        self.assertEqual(refused, 6)
+        self.assertEqual(refused, 9)
         self.assertEqual(self.request("GET", "/api/history", cookie=self.first)[2]["entries"][-1]["requestId"], self.ids["run"])
         self.assertEqual(self.request("GET", "/api/history", token=self.ids["secret"])[0], 200)
 

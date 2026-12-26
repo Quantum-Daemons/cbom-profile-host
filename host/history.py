@@ -4,13 +4,15 @@ An entry holds the SHA-256 of the uploaded CBOM (and of the answers file, when
 one was sent), the UTC date, the tool commit, the run's result type and
 request id, and for each tool its exit status (and whether the step timeout
 stopped it) and the counts read from its own output. Nothing of the CBOM or
-the answers file itself is written here.
+the answers file itself is written here. A check its account shared also has
+the id of its public page.
 """
 
 import datetime
 import json
 import os
 import re
+import secrets
 import tempfile
 import threading
 
@@ -24,6 +26,7 @@ COUNT_KEY = re.compile(r"^[A-Za-z0-9-]{1,64}\Z")
 RULE_KEY = re.compile(r"^[a-z0-9-]{1,64}#[A-Z]{1,2}[0-9]{1,3}\Z")     # a rule's id in the profile, never text of a CBOM
 REQUEST_ID = re.compile(r"^r[0-9a-f]{24}\Z")
 PRODUCT_ID = re.compile(r"^[0-9a-f]{16}\Z")
+SHARE_ID = re.compile(r"^[A-Za-z0-9_-]{22}\Z")
 RESULTS = ("evaluated", "input_rejected", "tool_error", "limit", "infra_failure")
 
 
@@ -81,6 +84,7 @@ class History:
         self.retention_days = retention_days
         self.retention_getter = retention_getter
         self.lock = threading.Lock()
+        self.pages = None  # the file of each public page; None after a write, made again when a page is asked for
 
     def _path(self, name):
         return file_of(self.dir, name)
@@ -93,6 +97,7 @@ class History:
             return []
 
     def _write(self, path, entries):
+        self.pages = None
         if not entries:
             if os.path.exists(path):
                 os.unlink(path)
@@ -126,8 +131,7 @@ class History:
         path = self._path(name)
         with self.lock:
             count = len(self._read(path))
-            if os.path.exists(path):
-                os.unlink(path)
+            self._write(path, [])
         return count
 
     def delete_one(self, name, index):
@@ -144,6 +148,31 @@ class History:
             del entries[index]
             self._write(path, entries)
             return True
+
+    def share(self, name, request_id, on):
+        """Give an evaluated check a public page, or end it. The page's id ("" when ended); None without such a check."""
+        path = self._path(name)
+        with self.lock:
+            entries = self._read(path)
+            entry = next((e for e in entries if e.get("requestId") == request_id and e.get("result") == "evaluated"), None)
+            if entry is None:
+                return None
+            if on:
+                entry.setdefault("share", secrets.token_urlsafe(16))
+            else:
+                entry.pop("share", None)
+            self._write(path, entries)
+            return entry.get("share", "")
+
+    def shared(self, page_id):
+        """The check of a public page, or None. Its file is read each time, so a deleted check is never shown."""
+        with self.lock:
+            if self.pages is None:
+                files = [os.path.join(self.dir, f) for f in (os.listdir(self.dir) if os.path.isdir(self.dir) else [])
+                         if f.endswith(".json") and not f.startswith(".")]
+                self.pages = {e["share"]: path for path in files for e in self._read(path) if "share" in e}
+            path = self.pages.get(page_id)
+            return next((e for e in self._read(path) if e.get("share") == page_id), None) if path else None
 
     def page(self, name, page=0, per_page=100, date=None):
         entries = self.list(name)

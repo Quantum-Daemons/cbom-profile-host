@@ -193,6 +193,7 @@ const leave = (why = "") => location.replace("/" + why);
 function show(id) {
   byId("login").hidden = id !== "login";
   byId("invite").hidden = id !== "invite";
+  byId("shared").hidden = id !== "shared";
   byId("app").hidden = byId("tabs").hidden = byId("logout").hidden = id !== "app";
   if (id !== "app") { byId("token-value").value = ""; byId("token-made").hidden = true; }
 }
@@ -223,6 +224,11 @@ function readBase64(file) {
     };
     r.readAsArrayBuffer(file);
   });
+}
+
+async function sha256Of(file) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())),
+    (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function download(name, text) {
@@ -394,8 +400,7 @@ async function compareFiles() {
   let before, now, sha256;
   try {
     [before, now] = (await Promise.all(files.map((f) => f.text()))).map((t) => cryptoNames(JSON.parse(t)));
-    sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await files[0].arrayBuffer())),
-      (b) => b.toString(16).padStart(2, "0")).join("");
+    sha256 = await sha256Of(files[0]);
   } catch (_e) { status.textContent = "One of the two files is not a CycloneDX JSON document."; return; }
   if (files[0] !== byId("earlier-file").files[0] || files[1] !== byId("cbom-file").files[0]) return;  // chosen again meanwhile
   const rows = namesChanged(before, now);
@@ -562,6 +567,25 @@ function button(label, cls, action) {
   return b;
 }
 
+function shareControls(e, all) {
+  const about = " the check of " + e.date + ", CBOM " + e.sha256.slice(0, 12);
+  const b = button(e.share ? "Stop sharing" : "Share", "secondary", async () => {
+    const r = await api(e.share ? "DELETE" : "POST", "/api/history/" + e.requestId + "/share");
+    byId("history-status").textContent = r.status !== 200 ? (r.data && r.data.error) || "HTTP " + r.status
+      : r.data.share ? "Shared. Its page is the link in the entry; anyone you give it to can read it."
+      : "No longer shared. The link shows nothing now.";
+    await loadHistory(all);
+    byId("history-h").focus();
+  });
+  b.setAttribute("aria-label", b.textContent + about);
+  if (!e.share) return [b];
+  const a = el("a", "Shared page");
+  a.href = "/#shared=" + e.share;
+  a.target = "_blank";
+  a.setAttribute("aria-label", "Shared page of" + about + ", in a new tab");
+  return [a, el("br"), b];
+}
+
 async function loadHistory(all) {
   const r = await api("GET", "/api/history/export");
   if (r.status === 401) { leave(); return; }
@@ -589,6 +613,7 @@ async function loadHistory(all) {
       });
       b.setAttribute("aria-label", "Delete the entry of " + e.date + ", CBOM " + e.sha256.slice(0, 12));
       tr.cells[0].append(el("br"), b);
+      if (e.result === "evaluated") tr.cells[1].append(el("br"), ...shareControls(e, all));
     }
     body.append(tr);
   }
@@ -697,6 +722,38 @@ function inviteFromAddress() {
   return m && { name: m[1], token: m[2] };
 }
 
+// The public page of a check its account shared, /#shared=<id>: read without an account.
+function sharedFromAddress() {
+  const m = /^#shared=([A-Za-z0-9_-]{22})$/.exec(location.hash);
+  return m && m[1];
+}
+
+async function showShared(id) {
+  show("shared");
+  const r = await api("GET", "/api/shared/" + id), c = r.data || {}, facts = byId("shared-facts");
+  facts.replaceChildren();
+  byId("shared-check").hidden = r.status !== 200;
+  byId("shared-error").textContent = r.status === 200 ? "" : c.error || "HTTP " + r.status;
+  byId("shared-file").value = byId("shared-status").textContent = "";
+  byId("shared-h").focus();
+  if (r.status !== 200) return;
+  kv(facts, "Result", c.conforms ? "The CBOM conforms to the profile" : "The CBOM does not conform to the profile");
+  kv(facts, "Rules not met", ["MUST", "SHOULD", "MAY"].map((l) => l + " " + c.notMet[l]).join(", "));
+  kv(facts, "Date (UTC)", c.date);
+  kv(facts, "SHA-256 of the CBOM", el("span", c.sha256, "mono"));
+  if (c.answersSha256) kv(facts, "SHA-256 of the answers file", el("span", c.answersSha256, "mono"));
+  kv(facts, "Profile", "Interface Disclosure Baseline, an example profile of the PKI Consortium's CBOM working group");
+  kv(facts, "Rules and tools", rulesLink(c.toolCommit));
+  byId("shared-file").onchange = async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) { byId("shared-status").textContent = ""; return; }
+    const hex = await sha256Of(file);
+    byId("shared-status").textContent = hex === c.sha256 ? "Yes: " + file.name + " is the CBOM of this check."
+      : hex === c.answersSha256 ? "This is the answers file of this check, not its CBOM."
+      : "No: " + file.name + " is another file, or it was changed.";
+  };
+}
+
 async function start() {
   const invite = inviteFromAddress();
   if (invite) {
@@ -706,6 +763,7 @@ async function start() {
     byId("invite-password").focus();
     return;
   }
+  if (sharedFromAddress()) { await showShared(sharedFromAddress()); return; }
   const r = await api("GET", "/api/status");
   if (r.status !== 200) {
     show("login");
@@ -953,6 +1011,6 @@ document.addEventListener("DOMContentLoaded", () => {
     byId("history-h").focus();
   });
 
-  window.addEventListener("hashchange", () => { if (inviteFromAddress()) start(); else showView(); });
+  window.addEventListener("hashchange", () => { if (inviteFromAddress() || sharedFromAddress()) start(); else showView(); });
   start();
 });

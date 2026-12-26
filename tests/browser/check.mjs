@@ -599,6 +599,52 @@ await waitFor(`document.querySelectorAll("#history-table tbody tr").length === $
 const left = (await js(`fetch("/api/history").then((r) => r.json())`)).entries.map((e) => e.requestId);
 check("Delete on a line removes that entry, the newest, and no other", JSON.stringify(left) === JSON.stringify(saved.entries.slice(0, -1).map((e) => e.requestId)), left.length);
 n -= 1;
+// A shared check: its page is read without an account, compares a copy of the file, and is gone when sharing stops.
+const example = join(scannerFixtures, "source-scan-1.6.cdx.json");
+const shareButton = `[...document.querySelectorAll("#history-table tbody button")].find((b) => b.textContent === "Share")`;
+const evaluated = (await js(`fetch("/api/history").then((r) => r.json())`)).entries.filter((e) => e.result === "evaluated").length;
+check("each evaluated check, and no other, can be shared", evaluated > 0 && await js(`[...document.querySelectorAll("#history-table tbody button")].filter((b) => b.textContent === "Share").length`) === evaluated);
+await js(shareButton + `.click()`);
+const pageLink = `document.querySelector('#history-table a[href^="/#shared="]')`;
+check("sharing puts the page's link in the entry", await waitFor(pageLink, 5000) && await js(`document.getElementById("history-status").textContent.startsWith("Shared.")`));
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the history with a shared entry at ${w}px`); }
+const sharedHref = await js(pageLink + `.getAttribute("href")`);
+const sharedEntry = (await js(`fetch("/api/history").then((r) => r.json())`)).entries.find((e) => sharedHref.endsWith(e.share || "-"));
+await keepReports();
+const { cookies } = await send("Network.getCookies", { urls: [base] });
+await send("Network.clearBrowserCookies");
+await send("Page.navigate", { url: "about:blank" });
+await send("Page.navigate", { url: base + sharedHref });
+check("the page opens without an account", await waitFor(`!document.getElementById("shared-check").hidden`, 10000) &&
+      await js(`document.getElementById("login").hidden && document.getElementById("app").hidden && document.getElementById("tabs").hidden && document.activeElement.id === "shared-h"`));
+const sharedText = await js(`document.getElementById("shared").innerText`);
+check("it shows the result, the hashes and the rules, and neither the account, the product nor the file",
+      [sharedEntry.sha256, sharedEntry.answersSha256 || "", "conform", "MUST ", sharedEntry.toolCommit.slice(0, 12), "not a certificate"].every((t) => sharedText.includes(t)) &&
+      !["tester", "Example", "my product", "source-scan"].some((t) => sharedText.includes(t)), sharedText);
+const sharedStatus = `document.getElementById("shared-status").textContent`;
+await js(`performance.clearResourceTimings()`);
+await setFile("#shared-file", example);
+check("a copy of the CBOM is recognized", await waitFor(sharedStatus + `.startsWith("Yes: ")`, 5000), await js(sharedStatus));
+writeFileSync(join(shots, "changed.cdx.json"), readFileSync(example, "utf8") + "\n");
+await setFile("#shared-file", join(shots, "changed.cdx.json"));
+check("a changed copy is not, and nothing was sent", await waitFor(sharedStatus + `.startsWith("No: ")`, 5000) && await js(`performance.getEntriesByType("resource").length`) === 0, await js(sharedStatus));
+for (const mode of ["light", "dark"]) {
+  await theme(mode);
+  for (const w of WIDTHS) { await viewport(w); await noHorizontalScroll(`a shared page, ${mode}, at ${w}px`); if (mode === "light" && (w === 320 || w === 1280)) await shot(`06-shared-${w}`); }
+}
+await theme("system");
+await keepReports();
+for (const c of cookies) await send("Network.setCookie", { name: c.name, value: c.value, url: base, httpOnly: c.httpOnly, sameSite: c.sameSite });
+await load();
+await viewport(375);
+await view("history");
+await js(`[...document.querySelectorAll("#history-table tbody button")].find((b) => b.textContent === "Stop sharing").click()`);
+check("sharing stops", await waitFor(`document.getElementById("history-status").textContent.startsWith("No longer shared.") && !${pageLink}`, 5000));
+await js(`location.hash = ${lit(sharedHref.slice(2))}`);
+check("and the link then says that there is no such page", await waitFor(`document.getElementById("shared-error").textContent.startsWith("There is no such page.") && document.getElementById("shared-check").hidden`, 5000));
+await noHorizontalScroll("a shared page that is gone at 375px");
+await load();
+await view("history");
 // More entries than are drawn at first: the newest are the ones shown.
 await js(`(async () => { const real = window.fetch; const many = Array.from({ length: 130 }, (_, i) => ({ ...${lit(saved.entries[0])}, requestId: "r" + String(i).padStart(24, "0") }));
   window.fetch = (u, o) => String(u).endsWith("/api/history/export") ? Promise.resolve(new Response(JSON.stringify({ entries: many }))) : real(u, o);
