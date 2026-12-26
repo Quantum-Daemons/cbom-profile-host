@@ -87,11 +87,20 @@ function kv(dl, key, value) {
 
 const array = (x) => Array.isArray(x) ? x : [];
 
+// These items and all nested in them under the same key: "components" or "services".
+const nested = (items, key) => array(items).filter((c) => c && typeof c === "object").flatMap((c) => [c, ...nested(c[key], key)]);
+
 // The cryptographic assets among these components, wherever they are nested.
-function cryptoAssets(items) {
-  return array(items).filter((c) => c && typeof c === "object")
-    .flatMap((c) => [...(c.type === "cryptographic-asset" ? [c] : []), ...cryptoAssets(c.components)]);
-}
+const cryptoAssets = (items) => nested(items, "components").filter((c) => c.type === "cryptographic-asset");
+
+// The properties that say what an interface uses and supports. For a service, and for a protocol other than TLS, the
+// profile has no other place for what it supports, and a service's own algorithms stand nowhere else.
+const PROFILE = "pkic:profile:";
+const SAID = new Map(Object.entries({ protocol: "Protocol", protocolVersion: "Protocol version, in use",
+  protocolVersionsSupported: "Protocol version, supported", keyExchange: "Key exchange, in use",
+  keyExchangeSupported: "Key exchange, supported", encryption: "Encryption, in use",
+  authentication: "Authentication, in use", authenticationSupported: "Authentication, supported" })
+  .map(([k, what]) => [PROFILE + k, what]));
 
 // How many entries of a CBOM have each name that says what the cryptography is. Certificates and keys are left out:
 // their names change from build to build.
@@ -102,6 +111,12 @@ function cryptoNames(cbom) {
     const key = JSON.stringify([what, String(name)]);
     names.set(key, (names.get(key) || 0) + 1);
   };
+  // A service is an entry of "services" in 1.x and a component of that type in 2.0.
+  for (const i of [cbom, ...array(cbom.inventories)].filter(Boolean)) {
+    for (const item of [...nested(i.components, "components"), ...nested(i.services, "services")]) {
+      for (const p of array(item.properties)) if (SAID.has((p || {}).name)) add(SAID.get(p.name), p.value);
+    }
+  }
   const places = array(cbom.inventories).length ? cbom.inventories : [cbom];
   for (const c of cryptoAssets(places.flatMap((i) => array((i || {}).components)))) {
     const crypto = c.cryptoProperties || {};
@@ -146,6 +161,9 @@ function answersSkeleton(cbom, now) {
   // what it uses, so they are shown to the producer and never filled in.
   const offered = (c) => [...new Set(array((c.cryptoProperties.protocolProperties || {}).cipherSuites)
     .flatMap((s) => array((s || {}).algorithms)))].filter((r) => r && algorithms.has(r)).map((r) => ({ "bom-ref": r }));
+  // The same, for a protocol that says it by property. These are names, which need not be entries of the CBOM.
+  const supported = (c) => array(c.properties).filter((p) => /^pkic:profile:(keyExchange|authentication)Supported$/.test((p || {}).name))
+    .map((p) => p.name.slice(PROFILE.length, -"Supported".length) + ": " + p.value);
   // The algorithms the protocol itself points to. The profile reads these as in use by the interface that names it.
   const linked = (c) => {
     const p = c.cryptoProperties.protocolProperties || {};
@@ -154,7 +172,7 @@ function answersSkeleton(cbom, now) {
   };
   const protocols = crypto.filter((c) => kind(c) === "protocol");
   const each = (read) => Object.fromEntries(protocols.map((c, i) => ["interface-" + (i + 1), read(c)]).filter(([, o]) => o.length));
-  const offers = each(offered), links = each(linked);
+  const offers = each(offered), links = each(linked), stated = each(supported);
   const answers = {
     $comment: "Fill in every \"\" and delete what does not apply. interfaceType: management, service, interconnect, " +
       "peer or storage. lifecycleStage: what the CBOM was read from: implemented (source code or a build), configured " +
@@ -171,7 +189,9 @@ function answersSkeleton(cbom, now) {
         "interface's scannerElement. " : "") + "uses: which of these " +
       "algorithms the interface uses: " + JSON.stringify(crypto.filter((c) => kind(c) === "algorithm").map(named)) +
       (Object.keys(offers).length ? ". The cipher suites in the CBOM say only what an interface can offer, so copy to " +
-        "uses only what it uses: " + JSON.stringify(offers) : ""),
+        "uses only what it uses: " + JSON.stringify(offers) : "") +
+      (Object.keys(stated).length ? ". Properties in the CBOM say what an interface supports, not what it uses: " + JSON.stringify(stated) +
+        ". If what it uses is no entry of the CBOM, name it in the interface's properties: keyExchange, encryption, authentication" : ""),
     producer: { name: "", timestamp: now },
     lifecycleStage: "",
     coverage: "",
