@@ -182,6 +182,16 @@ class ProductHistoryTests(FakeCase):
         self.assertEqual(self.post({"cbom": b64(_doc(p=2)), "answers": None,
                                     "product": pid})[0], 404)
 
+    def test_a_check_without_an_interface_is_compared_and_a_refused_one_is_not(self):
+        self.request("POST", "/api/products", {"name": "p"}, cookie=self.cookie)
+        refused = [dict(_steps()[0], tool=tools.SCANNER, exit=2, stdout="", stderr="INPUT: no")]
+        got = []
+        for n, steps in enumerate((_steps(False), refused, _steps(False), _steps())):
+            with mock.patch.object(tools, "run_pipeline", side_effect=lambda *a, **k: steps):
+                got.append(self.post({"cbom": b64(_doc(description=str(n))), "answers": None, "product": "p"})[2])
+        self.assertEqual([d["result"] for d in got], ["input_rejected", "input_rejected", "input_rejected", "evaluated"])
+        self.assertEqual([d.get("previous") for d in got], [None, None, got[0]["history"], got[2]["history"]])
+
     def test_product_name_and_body_errors(self):
         status, _, data = self.request("POST", "/api/products", {"name": ""}, cookie=self.cookie)
         self.assertEqual((status, data["result"]), (422, "input_rejected"))

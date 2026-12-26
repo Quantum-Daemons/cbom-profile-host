@@ -86,7 +86,7 @@ admitted, a `requestId` (also in `X-Request-Id`):
 
 - **200** also has `sha256` (of the CBOM), `answersSha256` (with answers),
   `date`, `toolCommit`, `previous` (with `"product"`, the id or the name of one of the
-  account's products: the history entry of its last evaluated check, if any), `steps` (for each: `tool`, `args`, `exit`, `stdout`,
+  account's products: the history entry of its last check whose CBOM the validator read, if any), `steps` (for each: `tool`, `args`, `exit`, `stdout`,
   `stderr`, `timedOut`, `truncated`, and `outputFile` with the document a
   converter wrote) and `history`, the entry kept. The tools' output is as
   they printed it; nothing is added or reworded.

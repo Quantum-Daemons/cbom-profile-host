@@ -236,6 +236,12 @@ def _no_interfaces(steps):
     return False
 
 
+def _comparable(result, steps):
+    """True when the validator read the CBOM, whether it declares an interface or not: a check to compare the next with."""
+    return result == tools.EVALUATED or (
+        result == tools.INPUT_REJECTED and any(s.get("tool") == tools.VALIDATE for s in steps))
+
+
 def _check_tmpfs_startup(cfg):
     root = cfg.tmp_dir or tempfile.gettempdir()
     try:
@@ -1072,9 +1078,9 @@ class App:
         line = {"result": result, "request": request_id, "key": key, "via": auth.ledger_via}
         log.info("evaluation %s: %s", request_id, result)
         previous = None
-        if sha.get("productId") and result == tools.EVALUATED:
+        if sha.get("productId") and _comparable(result, steps):
             previous = next((e for e in reversed(self.history.list(name)) if e.get("productId") == sha["productId"]
-                             and e.get("result") == tools.EVALUATED), None)
+                             and _comparable(e.get("result"), e.get("steps") or [])), None)
         try:
             entry = self.history.add(name, dict(head, result=result, requestId=request_id,
                                                  steps=tools.history_steps(steps)))
@@ -1097,7 +1103,7 @@ class App:
                             extra={"requestId": request_id, **head}) from None
         body = dict(head, result=result, requestId=request_id, history=entry)
         if previous is not None:
-            body["previous"] = previous     # the history entry of the product's last evaluated check
+            body["previous"] = previous     # the history entry of the product's last check the validator read
         if self.cfg.billing:
             body["charge"], body["balance"] = charge, balance
         headers = [("X-Request-Id", request_id)]
