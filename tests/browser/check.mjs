@@ -387,6 +387,14 @@ const suites = await js(`(() => { const alg = (r) => ({ type: "cryptographic-ass
   return JSON.stringify([a.interfaces.map((i) => i.uses), a.$comment.split("only what it uses: ")[1]]); })()`);
 check("it shows what the cipher suites offer and never fills it in as used",
       suites === JSON.stringify([[[], []], '{"interface-1":[{"bom-ref":"kem"},{"bom-ref":"aes"}]}']), suites);
+// What a protocol supports by property, as the profile asks of protocols other than TLS: a name twice, and other properties.
+const stated = await js(`(() => { const proto = (r, properties) => ({ type: "cryptographic-asset", name: r, "bom-ref": r, properties, cryptoProperties: { assetType: "protocol" } });
+  const p = (name, value) => ({ name: "pkic:profile:" + name, value });
+  const a = answersSkeleton({ components: [proto("opc", [p("keyExchangeSupported", "X25519"), p("authenticationSupported", "Ed25519"), p("keyExchange", "x"), { name: "other" }, null]),
+    proto("odd", "x")] }, "now");
+  return JSON.stringify([a.interfaces.map((i) => [i.uses, "properties" in i]), a.$comment.match(/not what it uses: (.*?)\\. If what it uses/)[1]]); })()`);
+check("it shows what properties say a protocol supports and never fills it in as used",
+      stated === JSON.stringify([[[[], false], [[], false]], '{"interface-1":["keyExchange: X25519","authentication: Ed25519"]}']), stated);
 // A protocol that points to its algorithms: 1.6's array, 1.7's and 2.0's objects, a ref twice and one that is no algorithm.
 const links = await js(`(() => { const alg = (r) => ({ type: "cryptographic-asset", name: r, "bom-ref": r, cryptoProperties: { assetType: "algorithm" } });
   const proto = (r, protocolProperties) => ({ type: "cryptographic-asset", name: r, "bom-ref": r, cryptoProperties: { assetType: "protocol", protocolProperties } });
@@ -505,6 +513,15 @@ for (const [name, doc] of Object.entries({ "earlier.cdx": lab("1.3", "X25519MLKE
   writeFileSync(join(shots, name + ".json"), JSON.stringify(doc));
 }
 writeFileSync(join(shots, "not-json.cdx.json"), "null");
+// A service, nested in 1.x and a component in 2.0, and a protocol state their algorithms by property alone: a lost ML-KEM shows.
+const byProperty = await js(`(() => { const p = (name, value) => ({ name: "pkic:profile:" + name, value });
+  const cbom = (kex) => ({ services: [{ name: "a", services: [{ name: "b", properties: [p("keyExchange", kex), p("interfaceType", "service"), p("constructor", kex), null] }] }, null],
+    components: [{ type: "cryptographic-asset", name: "opc", properties: [p("keyExchangeSupported", kex), p("keyExchangeSupported", "x25519")], cryptoProperties: { assetType: "protocol" } }] });
+  const v2 = (kex) => ({ inventories: [{ components: [{ type: "application", components: [{ type: "service", properties: [p("authenticationSupported", kex)] }] }] }, null] });
+  return JSON.stringify([cbom, v2].map((f) => namesChanged(cryptoNames(f("X25519MLKEM768")), cryptoNames(f("X448"))))); })()`);
+check("a comparison reads what the profile's properties state for a service and a protocol", byProperty === JSON.stringify([
+  [["Key exchange, supported", "X25519MLKEM768", 1, 0], ["Key exchange, in use", "X25519MLKEM768", 1, 0], ["Key exchange, supported", "X448", 0, 1], ["Key exchange, in use", "X448", 0, 1]],
+  [["Authentication, supported", "X25519MLKEM768", 1, 0], ["Authentication, supported", "X448", 0, 1]]]), byProperty);
 const compareStatus = `document.getElementById("compare-status").textContent`;
 const compared = (until) => waitFor(`${compareStatus}.includes(${JSON.stringify(until)})`, 10000);
 await js(`document.getElementById("cbom-file").value = ""`);
