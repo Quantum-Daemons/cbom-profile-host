@@ -226,6 +226,11 @@ function readBase64(file) {
   });
 }
 
+async function sha256Of(file) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())),
+    (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function download(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
   const a = el("a");
@@ -395,8 +400,7 @@ async function compareFiles() {
   let before, now, sha256;
   try {
     [before, now] = (await Promise.all(files.map((f) => f.text()))).map((t) => cryptoNames(JSON.parse(t)));
-    sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await files[0].arrayBuffer())),
-      (b) => b.toString(16).padStart(2, "0")).join("");
+    sha256 = await sha256Of(files[0]);
   } catch (_e) { status.textContent = "One of the two files is not a CycloneDX JSON document."; return; }
   if (files[0] !== byId("earlier-file").files[0] || files[1] !== byId("cbom-file").files[0]) return;  // chosen again meanwhile
   const rows = namesChanged(before, now);
@@ -743,8 +747,7 @@ async function showShared(id) {
   byId("shared-file").onchange = async (ev) => {
     const file = ev.target.files[0];
     if (!file) { byId("shared-status").textContent = ""; return; }
-    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
-    const hex = Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+    const hex = await sha256Of(file);
     byId("shared-status").textContent = hex === c.sha256 ? "Yes: " + file.name + " is the CBOM of this check."
       : hex === c.answersSha256 ? "This is the answers file of this check, not its CBOM."
       : "No: " + file.name + " is another file, or it was changed.";
