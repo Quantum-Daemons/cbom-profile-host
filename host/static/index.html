@@ -144,7 +144,8 @@
         <tbody></tbody>
       </table>
       <p class="hint" id="changes-limit">This compares the results, not the two CBOMs. If an algorithm or a protocol version
-        changed and every count stayed the same, it is not listed here. A rule can also appear because it applies only now,
+        changed and every count stayed the same, it is not listed here:
+        <a href="#check" id="to-compare">compare the two files</a>. A rule can also appear because it applies only now,
         for example once the CBOM says that it describes a product.</p>
     </div>
     <div id="report-findings"></div>
@@ -153,6 +154,21 @@
     <div id="report-steps"></div>
     <h3>To identify this run</h3>
     <dl id="report-head" class="kv"></dl>
+  </section>
+
+  <section aria-labelledby="compare-h">
+    <h2 id="compare-h" tabindex="-1">Compare with an earlier CBOM</h2>
+    <p>See which algorithms, protocol versions and TLS or IKE settings were added or removed since an earlier version.
+      Your browser compares the files itself: this step sends neither of them.</p>
+    <div class="field">
+      <label for="earlier-file">CBOM of the earlier version</label>
+      <p id="earlier-note" class="hint">It is compared with the file you chose as the CBOM at the top of this page.</p>
+      <input id="earlier-file" type="file" accept=".json,application/json" aria-describedby="earlier-note">
+    </div>
+    <p id="compare-status" role="status"></p>
+    <div id="compare-table"></div>
+    <p class="hint">Only names and the number of entries are compared, not certificates or keys. It does not say whether a
+      change matters, and it cannot show a change that the tool which made the CBOM did not record.</p>
   </section>
 </div>
 

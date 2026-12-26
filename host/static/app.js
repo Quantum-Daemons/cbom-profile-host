@@ -85,27 +85,67 @@ function kv(dl, key, value) {
   dl.append(el("dt", key), dd);
 }
 
+const array = (x) => Array.isArray(x) ? x : [];
+
+// The cryptographic assets among these components, wherever they are nested.
+function cryptoAssets(items) {
+  return array(items).filter((c) => c && typeof c === "object")
+    .flatMap((c) => [...(c.type === "cryptographic-asset" ? [c] : []), ...cryptoAssets(c.components)]);
+}
+
+// How many entries of a CBOM have each name that says what the cryptography is. Certificates and keys are left out:
+// their names change from build to build.
+function cryptoNames(cbom) {
+  const names = new Map();
+  const add = (what, name) => {
+    if (!["string", "number"].includes(typeof name) || name === "") return;
+    const key = JSON.stringify([what, String(name)]);
+    names.set(key, (names.get(key) || 0) + 1);
+  };
+  const places = array(cbom.inventories).length ? cbom.inventories : [cbom];
+  for (const c of cryptoAssets(places.flatMap((i) => array((i || {}).components)))) {
+    const crypto = c.cryptoProperties || {};
+    if (crypto.assetType === "algorithm") {
+      const a = crypto.algorithmProperties || {};
+      const name = String(c.name || "");
+      add("Algorithm", [name, a.parameterSetIdentifier, a.ellipticCurve || a.curve]
+        .filter((x, i) => i === 0 || (x && !name.includes(x))).join(" "));
+    } else if (crypto.assetType === "protocol") {
+      const p = crypto.protocolProperties || {};
+      add("Protocol", [p.type || c.name, p.version].filter(Boolean).join(" "));
+      for (const s of array(p.cipherSuites)) {
+        add("Cipher suite", (s || {}).name);
+        for (const g of array((s || {}).tlsGroups)) add("TLS group", g);
+        for (const g of array((s || {}).tlsSignatureSchemes)) add("TLS signature scheme", g);
+      }
+      for (const [type, transforms] of Object.entries(p.ikev2TransformTypes || {})) {
+        for (const t of array(transforms)) add("IKEv2 " + type, (t || {}).name || (t || {}).group);
+      }
+    }
+  }
+  return names;
+}
+
+// [what, name, entries before, entries now] where the two numbers differ: what is gone, what is new, then the rest.
+function namesChanged(before, now) {
+  return [...new Set([...before.keys(), ...now.keys()])].map((k) => [...JSON.parse(k), before.get(k) || 0, now.get(k) || 0])
+    .filter(([, , b, n]) => b !== n)
+    .sort((x, y) => (x[3] && 1) - (y[3] && 1) || (x[2] && 1) - (y[2] && 1));
+}
+
 // The start of an answers file for a CBOM: an interface for each protocol it lists, or one to name when it lists none.
 // What only the producer knows is left "", which scanner_to_profile.py refuses, so a blank is never read as an answer.
 function answersSkeleton(cbom, now) {
-  const crypto = [];
   const inventory = (cbom.inventories || [])[0];        // where CycloneDX 2.0 keeps the subject and the components
-  (function walk(items) {
-    for (const c of Array.isArray(items) ? items : []) {
-      if (!c || typeof c !== "object") continue;
-      if (c.type === "cryptographic-asset") crypto.push(c);
-      walk(c.components);
-    }
-  })((inventory || cbom).components);
+  const crypto = cryptoAssets((inventory || cbom).components);
   const kind = (c) => (c.cryptoProperties || {}).assetType;
   const named = (c) => c["bom-ref"] ? { "bom-ref": c["bom-ref"] } : c.name;
   const blank = { interfaceType: "", endpointRoles: { client: "", server: "" }, uses: [] };
-  const list = (x) => Array.isArray(x) ? x : [];
   const algorithms = new Set(crypto.filter((c) => kind(c) === "algorithm").map((c) => c["bom-ref"]));
   // The algorithms the protocol's own cipher suites name. The profile reads them as what the interface can offer, not as
   // what it uses, so they are shown to the producer and never filled in.
-  const offered = (c) => [...new Set(list((c.cryptoProperties.protocolProperties || {}).cipherSuites)
-    .flatMap((s) => list((s || {}).algorithms)))].filter((r) => r && algorithms.has(r)).map((r) => ({ "bom-ref": r }));
+  const offered = (c) => [...new Set(array((c.cryptoProperties.protocolProperties || {}).cipherSuites)
+    .flatMap((s) => array((s || {}).algorithms)))].filter((r) => r && algorithms.has(r)).map((r) => ({ "bom-ref": r }));
   const protocols = crypto.filter((c) => kind(c) === "protocol");
   const offers = Object.fromEntries(protocols.map((c, i) => ["interface-" + (i + 1), offered(c)]).filter(([, o]) => o.length));
   const answers = {
@@ -127,10 +167,10 @@ function answersSkeleton(cbom, now) {
   };
   // The profile reads the subject's type and identifier from fields of its own and the purl, not from "type" and "name".
   const about = (inventory ? inventory.subject : (cbom.metadata || {}).component) || {};
-  const says = (name) => list(about.properties).some((p) => (p || {}).name === "pkic:profile:" + name);
+  const says = (name) => array(about.properties).some((p) => (p || {}).name === "pkic:profile:" + name);
   const subject = about.name ? {} : { componentType: "application", name: "" };
   if (!says("subjectType")) subject.type = "";
-  if (!about.purl && !list(about.identifiers).length && !says("subjectIdentifier")) subject.identifier = "";
+  if (!about.purl && !array(about.identifiers).length && !says("subjectIdentifier")) subject.identifier = "";
   if (Object.keys(subject).length) answers.subject = subject;
   return answers;
 }
@@ -343,6 +383,34 @@ function renderChanges(r) {
   byId("changes-table").tBodies[0].replaceChildren(...rows.map((row) => cells(["What", "Last time", "Now"], row)));
 }
 
+// The two files never leave the browser; only the history's own list is asked whether the earlier one was checked here.
+async function compareFiles() {
+  const status = byId("compare-status");
+  const place = byId("compare-table");
+  const files = ["earlier-file", "cbom-file"].map((id) => byId(id).files[0]);
+  place.replaceChildren();
+  status.textContent = !files[0] ? "" : files[1] ? "Comparing…" : "Now choose the CBOM of the new version, at the top of this page.";
+  if (!files[0] || !files[1]) return;
+  let before, now, sha256;
+  try {
+    [before, now] = (await Promise.all(files.map((f) => f.text()))).map((t) => cryptoNames(JSON.parse(t)));
+    sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await files[0].arrayBuffer())),
+      (b) => b.toString(16).padStart(2, "0")).join("");
+  } catch (_e) { status.textContent = "One of the two files is not a CycloneDX JSON document."; return; }
+  if (files[0] !== byId("earlier-file").files[0] || files[1] !== byId("cbom-file").files[0]) return;  // chosen again meanwhile
+  const rows = namesChanged(before, now);
+  const gone = rows.filter((r) => !r[3]).length, added = rows.filter((r) => !r[2]).length;
+  const checked = lastChecked.get(sha256);
+  status.textContent = (!before.size && !now.size ? "Neither file lists an algorithm or a protocol, so there is nothing to compare."
+    : rows.length ? "No longer listed: " + gone + ". Newly listed: " + added + ". Listed a different number of times: " +
+      (rows.length - gone - added) + "." : "Both files list the same names, the same number of times.") +
+    (checked ? " The earlier file was last checked here on " + checked + "." : " The earlier file is not in your history.");
+  if (rows.length) {
+    place.append(table("Names that differ, with the number of entries.", ["What", "Name", "Earlier version", "New version"],
+      rows.map(([what, name, b, n]) => [what, name, b || "not listed", n || "not listed"])));
+  }
+}
+
 // Of a run or its history entry. An input that is refused never reaches the profile check.
 function resultText(r) {
   if (r.result === "input_rejected" && (r.steps || []).some((s) => s.tool === "validate_cbom.py")) {
@@ -439,6 +507,7 @@ function digest(label, value) {
 }
 
 let historyCount = 0;
+let lastChecked = new Map();  // the SHA-256 of each CBOM in the history, and the date of its last check
 const earlier = (e) => rulesNow !== null && e.toolCommit !== rulesNow;
 const NEWEST = 100;  // lines drawn before "Show all entries"
 
@@ -481,6 +550,7 @@ async function loadHistory(all) {
   }
   // A CBOM checked again under the current rules no longer counts.
   const last = new Map(entries.slice().reverse().map((e) => [e.sha256, e]));
+  lastChecked = new Map([...last].map(([sha256, e]) => [sha256, e.date]));
   const due = [...last.values()].filter(earlier).length;
   byId("rules-changed").hidden = due === 0;
   byId("rules-changed").textContent = (due === 1 ? "1 CBOM was" : due + " CBOMs were") + " last checked under earlier " +
@@ -732,6 +802,9 @@ document.addEventListener("DOMContentLoaded", () => {
   byId("logout").addEventListener("click", async () => {
     try { await api("POST", "/auth/logout"); } finally { leave(); }
   });
+
+  for (const id of ["earlier-file", "cbom-file"]) byId(id).addEventListener("change", compareFiles);
+  byId("to-compare").addEventListener("click", (ev) => { ev.preventDefault(); byId("compare-h").focus(); });
 
   byId("answers-start").addEventListener("click", async () => {
     const status = byId("answers-status");
