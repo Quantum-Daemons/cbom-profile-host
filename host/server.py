@@ -94,7 +94,7 @@ COMMON_HEADERS = [
 ]
 STATUS_TEXT = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 402: "Payment Required",
                403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
-               409: "Conflict", 411: "Length Required", 413: "Content Too Large",
+               408: "Request Timeout", 409: "Conflict", 411: "Length Required", 413: "Content Too Large",
                415: "Unsupported Media Type", 422: "Unprocessable Content",
                429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway",
                503: "Service Unavailable"}
@@ -136,8 +136,35 @@ def _length(environ, limit, result=None):
     return int(length)
 
 
+def _body(environ, length):
+    """The body, within a time for the whole of it. The connection's own limit
+    counts from the last byte received, so a body sent a byte at a time would
+    hold a run slot for as long as its sender likes."""
+    stream, conn = environ["wsgi.input"], environ.get("cph.client")
+    end = time.monotonic() + environ.get("cph.body_seconds", 30)
+    parts = []
+    try:
+        while length > 0:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            if conn is not None:
+                conn.settimeout(left)
+            part = stream.read1(length)
+            if not part:
+                break
+            parts.append(part)
+            length -= len(part)
+    except TimeoutError:
+        raise HTTPError(408, "the request took too long to arrive", "limit") from None
+    finally:
+        if conn is not None:
+            conn.settimeout(httpd.Handler.timeout)
+    return b"".join(parts)
+
+
 def _read(environ, length, result=None):
-    raw = environ["wsgi.input"].read(length)
+    raw = _body(environ, length)
     try:
         body = json.loads(raw)
     except (ValueError, RecursionError):
@@ -351,6 +378,7 @@ class App:
             self.active += 1
         try:
             try:
+                environ["cph.body_seconds"] = self.cfg.body_seconds
                 status, headers, body = self.route(environ)
             except HTTPError as err:
                 obj = {"error": err.message}

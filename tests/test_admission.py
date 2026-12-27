@@ -150,6 +150,35 @@ class WaitTests(AdmissionCase):
         self.blocking.go.set()
 
 
+class SlowBodyTests(AdmissionCase):
+    config_overrides = {"max_parallel_runs": 1, "queue_wait_seconds": 10, "body_seconds": 1}
+
+    def test_a_body_that_trickles_in_gives_its_slot_back(self):
+        self.blocking.go.set()
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.addCleanup(sock.close)
+        sock.sendall(("POST /api/evaluate HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                      "Cookie: %s\r\nContent-Length: 1000\r\n\r\n{" % self.cookies[NAME]).encode())
+        for _ in range(100):
+            if self.app.queue.counts()["running"] == 1:
+                break
+            time.sleep(0.01)
+        stop = threading.Event()
+        self.addCleanup(stop.set)
+
+        def trickle():   # a byte every 0.2 s: no single wait is long
+            while not stop.wait(0.2):
+                try:
+                    sock.sendall(b" ")
+                except OSError:
+                    return
+        threading.Thread(target=trickle, daemon=True).start()
+        (status, _, data), took = self.timed("other")
+        self.assertEqual(status, 200, data)
+        self.assertLess(took, 5)
+        self.assertTrue(sock.recv(500).startswith(b"HTTP/1.0 408"))
+
+
 class BeforeLoginTests(ServerCase):
     sandbox_factory = staticmethod(lambda: helpers.FakeSandbox())
     config_overrides = {"max_parallel_logins": 1, "login_wait_seconds": 0}

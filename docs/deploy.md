@@ -489,6 +489,7 @@ its range stops the service at start-up with the variable's name.
 | `CBOM_HOST_RETRY_AFTER_SECONDS` | `10` | the `Retry-After` of a 429 or 503 |
 | `CBOM_HOST_MAX_PARALLEL_LOGINS` | `2` | passwords checked at once |
 | `CBOM_HOST_LOGIN_WAIT_SECONDS` | `5` | how long a login waits for its turn |
+| `CBOM_HOST_BODY_SECONDS` | `30` | how long a request's body may take to arrive; after that, 408 |
 | `CBOM_HOST_MAX_CONNECTIONS` | `64` | connections handled at once |
 | `CBOM_HOST_SHUTDOWN_GRACE_SECONDS` | `8` | how long running runs may go on after SIGTERM |
 | `CBOM_HOST_ACCOUNT_RATE_PER_MINUTE` | `30` | evaluation attempts per account in a rolling minute |
