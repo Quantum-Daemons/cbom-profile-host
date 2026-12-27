@@ -85,6 +85,7 @@ class Config:
     retry_after_seconds: int
     max_parallel_logins: int
     login_wait_seconds: int
+    body_seconds: int
     account_rate_per_minute: int
     max_connections: int
     shutdown_grace_seconds: int
@@ -146,6 +147,7 @@ def from_env(env=None):
         retry_after_seconds=_int(env, "CBOM_HOST_RETRY_AFTER_SECONDS", 10, minimum=1),
         max_parallel_logins=_int(env, "CBOM_HOST_MAX_PARALLEL_LOGINS", 2, minimum=1),
         login_wait_seconds=_int(env, "CBOM_HOST_LOGIN_WAIT_SECONDS", 5, minimum=0),
+        body_seconds=_int(env, "CBOM_HOST_BODY_SECONDS", 30, minimum=1),
         account_rate_per_minute=_int(env, "CBOM_HOST_ACCOUNT_RATE_PER_MINUTE", 30, minimum=1),
         max_connections=_int(env, "CBOM_HOST_MAX_CONNECTIONS", 64, minimum=2),
         shutdown_grace_seconds=_int(env, "CBOM_HOST_SHUTDOWN_GRACE_SECONDS", 8, minimum=0),
