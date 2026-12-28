@@ -170,10 +170,10 @@ apply.
 
 | Who | May | May not |
 |---|---|---|
-| Nobody logged in | read the page, `/legal`, `/healthz` and `/readyz`, log in, use an invite, read a check whose link they have (`/api/shared/<id>`) | anything else under `/api/` (401) |
+| Nobody logged in | read the page, `/legal`, `/healthz` and `/readyz`, log in, use an invite, read a check whose link they have (`/api/shared/<id>`), send a message with `/contact` | anything else under `/api/` (401) |
 | A session | everything of its own account | anything of another account: a product's or a token's id of another account is answered like one that does not exist (404) |
 | An API token | run checks, and read its account's details, status, history, products and billing record | change, share or delete anything, or make a token (403) |
-| The operator, on the host only | make an account and its invite, record the check of the Foreign User List, make and delete tokens, close an account | read a CBOM, which is deleted after its run |
+| The operator, on the host only | make an account and its invite, record the check of the Foreign User List, make and delete tokens, close an account, read and delete the contact form's messages | read a CBOM, which is deleted after its run |
 
 ## Users
 
@@ -189,7 +189,8 @@ sh deploy/admin.sh <ssh-destination>
 opens a page on your own computer that lists the accounts and who is logged in now, makes a new one
 with its details, its export-control check and its invite link (with the text
 to send), makes a new link for a forgotten password, records a new check,
-makes and revokes API tokens, and closes an account.
+makes and revokes API tokens, and closes an account. It also lists the messages
+of the contact form, opens one, marks it as read and deletes it.
 
 It is not part of the public service, which answers 404 for all of it. The
 command starts a second container from the running service's image, on the
@@ -245,6 +246,36 @@ docker run --rm -it --read-only --cap-drop ALL --security-opt no-new-privileges 
 `remove <name>` and `list` work the same way. The file is read at each login,
 so no restart is needed.
 
+## The contact form
+
+`/contact` takes a message from anyone: a topic, an email address, the text
+and, if the sender likes, a name, an organization and a country (the last two
+are needed to ask for an account). It works without scripts and sets no
+cookie. The service sends no email: the operator reads the messages on the
+operator's page and answers from their own mailbox. How many are new, for a
+daily check, as a number and nothing else:
+
+```sh
+docker exec cbom-profile-host python -I -B -m host contact-count
+```
+
+- **What is kept**: one JSON file a message in `contact/` of the data
+  directory, mode 600: the receipt number that the sender was shown, the time,
+  the topic and the fields. No IP address and no user agent, and nothing of it
+  in the log. It is deleted 12 months after it was received (at start-up and
+  daily, with the old history entries), or when the operator deletes it, and
+  is part of the daily copy, which is kept for 14 days.
+- **Automatic senders**: a message is dropped when a field that people do not
+  see is filled. Its sender sees the same page as for a message that was kept;
+  the log says `contact: a message was refused`. A form that comes back in under
+  3 seconds, or without the time its page was made, is not kept either, but it
+  returns with its text and asks to press Send once more, which then works.
+- **Limits**: a body of 64 KB, 4,000 characters of text, and
+  `CBOM_HOST_CONTACT_PER_HOUR` (20) and `CBOM_HOST_CONTACT_PER_DAY` (100)
+  messages kept from all senders together, since there is no address to count
+  by. Past them the page answers 429, with the text still in it, and names
+  other ways. The count is in memory and begins again with the process.
+
 ## Run
 
 ```sh
@@ -260,7 +291,7 @@ docker run -d --name cbom-profile-host --restart unless-stopped \
 ```
 
 - `--read-only`: the root file system cannot be written. The data volume
-  (`/data`: users and history) is the only writable place that persists.
+  (`/data`: users, history and the contact form's messages) is the only writable place that persists.
 - `--memory`, `--memory-swap`, `--cpus`, `--pids-limit`: without them a run
   can take what the rest of the machine needs. A tool may use up to 2 GiB of
   address space, and a hand-made 5 MiB CBOM used about 700 MiB. With
@@ -339,14 +370,16 @@ profile and checks that it is alive (`/healthz` 200) but not ready (`/readyz`
 - The upload is read only once the request holds a slot: a request that
   waits holds no upload in memory, and its size is checked from its
   `Content-Length` first. Nothing of a request is read before its session or
-  API token is checked, except a login's body (at most 4096 bytes).
+  API token is checked, except a login's body (at most 4096 bytes) and the
+  contact form's (at most 64 KB).
 - At most `CBOM_HOST_MAX_PARALLEL_LOGINS` (2) passwords are checked at once
   (each scrypt check takes about 32 MiB); a login that cannot start within
   `CBOM_HOST_LOGIN_WAIT_SECONDS` (5) gets 503. Five failed logins lock a name
   for 15 minutes, as before.
 - At most `CBOM_HOST_MAX_CONNECTIONS` (64) connections are handled at once; one
   more is answered 503 and closed before anything of it is read.
-- Each 429 and 503 has `Retry-After: CBOM_HOST_RETRY_AFTER_SECONDS` (10).
+- Each 429 and 503 has `Retry-After: CBOM_HOST_RETRY_AFTER_SECONDS` (10);
+  the contact form's 429 has the seconds until it can take a message again.
 
 ## Stopping
 
@@ -403,11 +436,11 @@ The evaluation service answers 404 for `/fastspring`.
 ## Backup and restore
 
 `python -m host.backup backup <data_dir> <archive.tar.gz>` writes the users
-file, accounts, history, ledger, products, idempotency and the FastSpring
-product map to a mode-600 tar.gz archive and prints its SHA-256. `deploy/backup.sh`
-runs it for a container, from that container's image, and keeps 14 days of
-copies outside the data volume; the privacy notice says so. A daily cron on
-the host:
+file, accounts, history, ledger, products, idempotency, the contact form's
+messages and the FastSpring product map to a mode-600 tar.gz archive and prints
+its SHA-256. `deploy/backup.sh` runs it for a container, from that container's
+image, and keeps 14 days of copies outside the data volume; the privacy notice
+says so. A daily cron on the host:
 
 ```
 40 4 * * * sh <repo>/deploy/backup.sh
@@ -466,7 +499,7 @@ its range stops the service at start-up with the variable's name.
 |---|---|---|
 | `CBOM_HOST_TOOLS_DIR` | `submodules/pkic-cbom/docs/methodology` | where the pkic/cbom tools are |
 | `CBOM_HOST_TOOL_COMMIT` | read from the submodule's git files | the pkic/cbom commit shown on the page |
-| `CBOM_HOST_DATA_DIR` | `./data` | users and history |
+| `CBOM_HOST_DATA_DIR` | `./data` | users, history and the contact form's messages |
 | `CBOM_HOST_BIND`, `CBOM_HOST_PORT` | `127.0.0.1`, `8080` | |
 | `CBOM_HOST_USERS_FILE` | `$CBOM_HOST_DATA_DIR/users.json` | |
 | `CBOM_HOST_COOKIE_SECURE` | `1` | `0` only for local testing over plain HTTP |
@@ -493,6 +526,8 @@ its range stops the service at start-up with the variable's name.
 | `CBOM_HOST_MAX_CONNECTIONS` | `64` | connections handled at once |
 | `CBOM_HOST_SHUTDOWN_GRACE_SECONDS` | `8` | how long running runs may go on after SIGTERM |
 | `CBOM_HOST_ACCOUNT_RATE_PER_MINUTE` | `30` | evaluation attempts per account in a rolling minute |
+| `CBOM_HOST_CONTACT_PER_HOUR` | `20` | messages that the contact form keeps in an hour, from all senders together |
+| `CBOM_HOST_CONTACT_PER_DAY` | `100` | and in 24 hours |
 | `CBOM_HOST_BETA_CREDITS` | `1000` | free beta credits for a new account while billing is off |
 | `CBOM_HOST_TMPFS_MARGIN_BYTES` | `8388608` (8 MiB) | added to the tmpfs requirement |
 | `CBOM_HOST_BILLING` | `0` | `1`: plans, credits and the billing ledger ([`billing.md`](billing.md)) |

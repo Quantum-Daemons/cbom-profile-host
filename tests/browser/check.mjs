@@ -127,7 +127,7 @@ async function tab(shift = false) {
     const b = e.getBoundingClientRect();
     return { tag: e.tagName, id: e.id, text: (e.textContent || "").trim().slice(0, 40),
              inView: b.left >= 0 && b.top >= 0 && b.right <= innerWidth,
-             under: !e.closest("#tabs") && e !== document.body && !document.getElementById("tabs").hidden && b.top < document.getElementById("tabs").getBoundingClientRect().bottom && b.bottom > document.getElementById("tabs").getBoundingClientRect().top,
+             under: !e.closest("#tabs") && e !== document.body && document.getElementById("tabs") && !document.getElementById("tabs").hidden && b.top < document.getElementById("tabs").getBoundingClientRect().bottom && b.bottom > document.getElementById("tabs").getBoundingClientRect().top,
              outline: s.outlineStyle + " " + s.outlineWidth + " " + s.outlineColor,
              visible: e.matches(":focus-visible") && s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2 }; })()`);
 }
@@ -824,6 +824,61 @@ for (const [path, mode] of [["/legal", "dark"], ["/order", "light"], ["/legal", 
   for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`${path}, ${mode}, at ${w}px`); }
 }
 
+// The contact form: with no script of its own, by keyboard, with errors, and with a text that tries to be markup.
+const go = async (path) => {
+  await keepReports();
+  await send("Page.navigate", { url: base + path });
+  await waitFor(`location.pathname === "${path}" && document.readyState === "complete"`);
+};
+const typed = { topic: "other", email: "reader@example.com", name: `<img src=x onerror="window.ran = 1">`, organization: "w".repeat(200),
+  message: `</textarea><script>window.ran = 1</script> \u202egnp.exe\n` + "w".repeat(600) };
+const fillContact = (values) => js(`Object.entries(${lit(values)}).forEach(([k, v]) => { document.getElementById("contact-" + k).value = v; })`);
+const submitContact = async (path) => {
+  await keepReports();
+  await js(`window.before = true, document.querySelector("form button").click()`);
+  return waitFor(`!window.before && location.pathname === "${path}" && document.readyState === "complete"`, 10000);
+};
+await js(`localStorage.clear()`);
+await send("Network.clearBrowserCookies");
+await go("/contact");
+await viewport(1280);
+const order = [];
+for (let i = 0; i < 9; i++) order.push(await tab());
+check("Tab goes through the contact form in order, with a visible focus, and never to the hidden field",
+      order.slice(0, 8).map((f) => f.id || f.tag).join() === "contact-topic,contact-email,contact-name,contact-organization,contact-country,contact-message,A,BUTTON" &&
+      order.slice(0, 8).every((f) => f.visible && f.inView), order.map((f) => f.id || f.tag).join());
+check("the hidden field is neither drawn nor in the accessibility tree", await js(`document.getElementById("contact-website").getClientRects().length === 0`) &&
+      !JSON.stringify(await send("Accessibility.getFullAXTree")).includes("Leave this field empty"));
+await js(`localStorage.setItem("theme", "light")`);
+await fillContact({ ...typed, topic: "account", email: "reader at example" });
+check("a form with errors comes back, with the focus on what is wrong", await submitContact("/contact") &&
+      await js(`document.activeElement.id === "problem" && document.title.startsWith("Error: ") && document.querySelectorAll("#problem a").length === 2`));
+await js(`document.querySelector('#problem a[href="#contact-country"]').click()`);
+check("and a link there leads to its field", await js(`document.activeElement.id`) === "contact-country");
+check("what was typed is still there, as text", await js(`!window.ran && document.getElementById("contact-name").value === ${lit(typed.name)} && document.getElementById("contact-message").value === ${lit(typed.message)}`));
+for (const errors of [true, false]) {
+  if (!errors) await go("/contact");
+  for (const mode of ["light", "dark"]) {
+    await js(`document.documentElement.dataset.theme = "${mode}"`);
+    for (const w of WIDTHS) {
+      await viewport(w);
+      await noHorizontalScroll(`the contact form${errors ? " with errors" : ""}, ${mode}, at ${w}px`);
+      if (w === 320 || w === 1280) await shot(`09-contact${errors ? "-errors" : ""}-${mode}-${w}`);
+    }
+  }
+}
+await js(`document.documentElement.style.fontSize = "200%"`);
+await noHorizontalScroll("the contact form with text at twice its size, at 1920px");
+await go("/contact");
+await fillContact(typed);
+check("a form sent at once comes back with its text", await submitContact("/contact") &&
+      await js(`document.getElementById("problem").textContent.includes("press Send once more") && document.getElementById("contact-message").value === ${lit(typed.message)}`));
+check("the second press sends it, and the receipt number is shown", await submitContact("/contact/sent") && await js(`/^[a-z2-9]{4}-[a-z2-9]{4}$/.test(document.querySelector("strong").textContent)`));
+const receipt = await js(`document.querySelector("strong").textContent`);
+for (const w of [320, 1280]) { await viewport(w); await noHorizontalScroll(`the page after sending at ${w}px`); }
+const stored = (await send("Network.getCookies", { urls: [base] })).cookies.length;
+check("and no cookie was set", stored === 0, stored);
+
 // The operator's page: an account from the form to its first log-in, and every action on it.
 await js(`fetch("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "tester", password: ${lit(password)} }) }).then((r) => r.status)`);
 await js(`localStorage.clear()`);
@@ -855,6 +910,20 @@ for (const mode of ["light", "dark"]) {
     if (mode === "light" && (w === 320 || w === 1280)) await shot(`90-operator-${w}`);
   }
 }
+check("the new message is named at the top and listed", await js(`document.getElementById("messages-new").textContent === "1 new message" && document.querySelector("#messages tbody").innerText.includes("Something else")`));
+await js(`document.querySelector("#messages button").click()`);
+check("it opens with its text as text, and the hidden character as its number", await waitFor(`!document.getElementById("message").hidden && document.activeElement.id === "message-h"`, 5000) &&
+      await js(`!window.ran && document.getElementById("message-h").textContent === "Message ${receipt}" && document.getElementById("message-text").textContent === ${lit(typed.message.replace("\u202e", "[U+202E]"))} && document.getElementById("message-facts").textContent.includes(${lit(typed.name)})`));
+for (const mode of ["light", "dark"]) {
+  await theme(mode);
+  for (const w of WIDTHS) { await viewport(w); await noHorizontalScroll(`the operator's page, ${mode}, an open message, at ${w}px`); if (mode === "light" && (w === 320 || w === 1280)) await shot(`91-message-${w}`); }
+}
+await js(`document.getElementById("message-read").click()`);
+check("it can be marked as read", await waitFor(`document.getElementById("messages-new").hidden && document.querySelector("#messages tbody").innerText.includes("Read") && document.getElementById("message-read").hidden`, 5000));
+await js(`document.getElementById("message-delete").click()`);
+check("deleting asks first and focuses Cancel", await js(`!document.getElementById("message-confirm").hidden && document.activeElement.id === "message-no"`));
+await js(`document.getElementById("message-yes").click()`);
+check("and then it is gone", await waitFor(`document.getElementById("messages").hidden && !document.getElementById("messages-none").hidden && document.getElementById("message").hidden`, 5000));
 const madeLink = (await js(`document.getElementById("made-text").value`)).match(/#invite=\S+/)[0];
 check("the open account's check starts empty, with the list's version and the checker of the last one", await js(`document.getElementById("again-check-result").value === "" && document.getElementById("again-check-list").value === "2025-09-29" && document.getElementById("again-check-checker").value === "Operator" && document.getElementById("new-check").hidden`));
 await enter("new-country", "FR"); await enter("new-check-result", "listed deny"); await sendForm("again-form");

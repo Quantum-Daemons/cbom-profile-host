@@ -154,7 +154,7 @@ one with `product`/`productId`; `/api/history` is paged (`page`, `per_page`),
 with `/api/history/daily`, `/api/history/export`, `DELETE /api/history/<n>`
 (its number or its request id) for one row and `DELETE /api/history` for all. Backup/restore is
 `python -m host.backup backup <data_dir> <archive.tar.gz>` and
-`restore <archive.tar.gz> <new_dir>` (users, history, accounts, ledger,
+`restore <archive.tar.gz> <new_dir>` (users, history, accounts, ledger, contact,
 products, idempotency and the product map; restore to a new or empty
 directory). `/legal` and `/order` hold the terms, privacy notice draft and
 Japan legal notice; they state FastSpring as merchant of record for paid

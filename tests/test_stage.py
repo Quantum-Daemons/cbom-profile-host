@@ -255,6 +255,9 @@ class LegalAndScreeningTests(FakeCase):
                        "uptime target", "Export control", "governing law is Japan",
                        "pkic/cbom is MIT", "FastSpring"):
             self.assertIn(phrase, text)
+        for where in (text, self.app.static["/"][0].decode()):
+            self.assertIn('href="/contact"', where)
+            self.assertNotIn("quantum.daemons.jp/#contact", where)
         status, _, body = self.request("GET", "/order")
         self.assertEqual(status, 200)
         self.assertIn('href="/legal"', body.decode())

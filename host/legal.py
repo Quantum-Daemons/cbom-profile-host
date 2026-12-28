@@ -5,6 +5,7 @@ not legal advice; the privacy notice is pending review by a professional
 before paid service opens.
 """
 
+# Change it with the terms or the use of an account's data: each holder must then accept again. Else date a line in the notice.
 TERMS_VERSION = "2026-12-26a"
 SITE = "https://cbom-profile.daemons.jp"
 
@@ -57,7 +58,8 @@ against Japan's Foreign User List is recorded.</li>
 <section aria-labelledby="privacy">
 <h2 id="privacy">Privacy notice</h2>
 <p>Quantum Daemons, a sole proprietorship in Japan (Amon Koike), runs this service and decides how these data are
-used. Contact: the address on <a href="https://quantum.daemons.jp/#contact">quantum.daemons.jp</a>.</p>
+used. Contact: the <a href="/contact">contact form</a>.</p>
+<p>Changed on 28 December 2026: contact is by form, and this notice says what the form keeps.</p>
 <h3>What we keep, and why</h3>
 <ul>
 <li>Your account: the name you log in with, a scrypt hash of your password, the organization, place, country and
@@ -74,6 +76,9 @@ counts, also for each rule of the profile, and the result. It is there for you; 
 <li>The billing record: for each check, the account, the time, a random id, the result, the credit it used, any
 Idempotency-Key you sent and the id of the API token used. It holds no file, SHA-256 or finding. It
 stays when you delete your history or close the account, for our accounts.</li>
+<li>If you use the contact form, with or without an account: the topic, your email address, whatever else you entered, the
+time and a receipt number. We use them only to answer you and to handle your request, and delete them 12 months after we
+receive them.</li>
 <li>When you close the account, your login, details, history and tokens are deleted. For an organization outside Japan
 each record of our check stays, with the name and country it was about, as evidence of that check.</li>
 <li>A copy of all this is made every day and kept for 14 days on the same server, to restore the service after a
@@ -93,8 +98,8 @@ advertising, load third-party analytics or pass it on, unless the law requires u
 read by anyone with its link, as the terms say; the page names neither you nor your organization.</p>
 <h3>Your choices</h3>
 <p>On the page you can correct your details, delete history entries, download the history, shorten how long it is
-kept, revoke tokens and close the account. To ask what we hold about you, or to have it corrected or deleted, write
-to the contact above; we answer within 30 days.</p>
+kept, revoke tokens and close the account. To ask what we hold about you, or to have it corrected or deleted, use the
+<a href="/contact">contact form</a>; we answer within 30 days.</p>
 </section>
 
 <section aria-labelledby="tokusho">
@@ -110,7 +115,7 @@ this service does not take card details.</dd>
 applies in the free beta.</dd>
 <dt>Invoices</dt><dd>FastSpring handles receipts and any invoices for its sales; this service does not
 issue invoices and shows no tax registration number. Nothing here is a tax invoice issued by the operator.</dd>
-<dt>Contact</dt><dd>The address on <a href="https://quantum.daemons.jp/#contact">quantum.daemons.jp</a>.</dd>
+<dt>Contact</dt><dd>The <a href="/contact">contact form</a>.</dd>
 </dl>
 <p>Ordering is not open on this site; the order page states the same and links here.</p>
 </section>
