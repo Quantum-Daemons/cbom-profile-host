@@ -40,6 +40,16 @@ write only in their own temporary directory, so reaching the users file, the
 history, another run's files or the server's process from a tool is in
 scope), or its resource limits.
 
+The contact form (`host/contact.py`) takes text from anyone, without a login.
+In scope, for example: a way to read, change or delete a message without the
+operator's page, to have its text run or shown as markup on either page, to
+have text or an address of a sender written to a log, a header or a file name,
+to write outside the form's own folder, to get past its limits (64 KB a
+message, and a number an hour and a day for all senders together), or to make
+the service send anything anywhere. Those limits can be used up by anyone; the
+page then names other ways to write to us. That is known: the service records
+no address to count by.
+
 The billing pieces are in scope too (`docs/billing.md`): for example a way
 to have a run evaluated without it being counted, to use another account's
 credits, allowance or API token, to make the ledger or the Idempotency-Key

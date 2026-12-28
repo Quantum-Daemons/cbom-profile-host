@@ -4,6 +4,8 @@
     GET    /healthz          "ok" while the process answers (liveness)
     GET    /readyz           200 when a run would run as promised, else 503
                              (host/readiness.py)
+    GET    /contact          the contact form (host/contact.py); POST sends it,
+                             urlencoded, and leads to /contact/sent
     POST   /auth/login       {"name", "password"} -> session cookie
     POST   /auth/invite      {"name", "token", "password"}: set the password
                              with a one-time invite -> session cookie
@@ -63,6 +65,7 @@ import urllib.parse
 
 from . import accounts as accounts_mod
 from . import config as config_mod
+from . import contact as contact_mod
 from . import history as history_mod
 from . import httpd, idempotency, policies, products as products_mod, tools, users
 from . import legal as legal_mod
@@ -92,7 +95,7 @@ COMMON_HEADERS = [
     ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
     ("Cache-Control", "no-store"),
 ]
-STATUS_TEXT = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 402: "Payment Required",
+STATUS_TEXT = {200: "OK", 303: "See Other", 400: "Bad Request", 401: "Unauthorized", 402: "Payment Required",
                403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
                408: "Request Timeout", 409: "Conflict", 411: "Length Required", 413: "Content Too Large",
                415: "Unsupported Media Type", 422: "Unprocessable Content",
@@ -122,12 +125,12 @@ def _json(status, obj, extra=None):
     return status, headers, body
 
 
-def _length(environ, limit, result=None):
-    """The declared length of a JSON body, refused before reading it when
-    it is over limit, missing or not JSON."""
+def _length(environ, limit, result=None, want="application/json"):
+    """The declared length of a body, refused before reading it when it is
+    over limit, missing or not of the type wanted."""
     ctype = environ.get("CONTENT_TYPE", "").split(";")[0].strip().lower()
-    if ctype != "application/json":
-        raise HTTPError(415, "send application/json", "input_rejected")
+    if ctype != want:
+        raise HTTPError(415, "send " + want, "input_rejected")
     length = environ.get("CONTENT_LENGTH", "")
     if not length.isdigit():
         raise HTTPError(411, "a Content-Length is required", "limit")
@@ -354,6 +357,7 @@ class App:
                                               billing=cfg.billing)
         self.history.retention_getter = self.accounts.retention_map
         self.products = products_mod.Products(cfg.data_dir)
+        self.contact = contact_mod.Form(contact_mod.Messages(cfg.data_dir, wall), cfg.contact_per_hour, cfg.contact_per_day)
         self.rate = RateLimiter(cfg.account_rate_per_minute, clock)
         self.recent = idempotency.RecentEvaluations(wall)
         self.readiness = Readiness(self, clock)
@@ -428,6 +432,17 @@ class App:
             return 200, [("Content-Type", "text/plain; charset=utf-8")], b"ok\n"
         if path == "/readyz":
             return self._ready()
+        if path == "/contact":
+            if method == "GET":
+                return self.contact.page()
+            self._require(method, "POST", environ)
+            return self.contact_form(environ)
+        if path == "/contact/sent":
+            self._require(method, "GET", environ)
+            page = contact_mod.sent_page(environ.get("QUERY_STRING", ""))
+            if page is None:
+                raise HTTPError(404, "not found")
+            return page
         if path == "/auth/login":
             self._require(method, "POST", environ)
             return self.login(environ)
@@ -451,6 +466,14 @@ class App:
                                      "and the history; log in for this")
             return self.api_route(auth, method, path, environ)
         raise HTTPError(404, "not found")
+
+    def contact_form(self, environ):
+        """What the form sent. A refusal is a page as well: a person reads it."""
+        try:
+            raw = _body(environ, _length(environ, contact_mod.MAX_BODY, want="application/x-www-form-urlencoded"))
+        except HTTPError as err:
+            return self.contact.refused(err.status, err.message)
+        return self.contact.post(raw)
 
     def _ready(self):
         ready, checks, reasons = self.readiness.report()
@@ -1277,6 +1300,9 @@ def purge(app):
     removed = app.history.purge()
     if removed:
         log.info("history: %d entries past %d days removed", removed, app.cfg.retention_days)
+    removed = app.contact.messages.purge()
+    if removed:
+        log.info("contact: %d messages past %d months removed", removed, contact_mod.KEEP_MONTHS)
     app.idempotency.purge()
     for month in app.ledger.purge():
         log.info("ledger: %s removed (past %d days)", month, app.cfg.ledger_retention_days)

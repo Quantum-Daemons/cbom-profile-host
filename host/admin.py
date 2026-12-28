@@ -1,5 +1,6 @@
 """The operator's page: accounts, invite links, export-control checks and API
-tokens, without the command lines of host.users and host.accounts.
+tokens, without the command lines of host.users and host.accounts, and the
+messages of the contact form.
 
     python -I -B -m host.admin
 
@@ -30,7 +31,7 @@ import threading
 import time
 
 from . import accounts as accounts_mod
-from . import config, history, httpd, idempotency, legal, products, sessions, users
+from . import config, contact, history, httpd, idempotency, legal, products, sessions, users
 from .ledger import Ledger, utc_now
 from .server import COMMON_HEADERS, STATIC, STATUS_TEXT, HTTPError, _json, close_account, read_json
 
@@ -59,6 +60,7 @@ class Admin:
         self.history = history.History(cfg.data_dir, cfg.retention_days, self.accounts.retention_map)
         self.products = products.Products(cfg.data_dir)
         self.idempotency = idempotency.Idempotency(cfg.data_dir, cfg.idempotency_hours, wall)
+        self.messages = contact.Messages(cfg.data_dir, wall)
         self.key = secrets.token_urlsafe(32)
         self.session = None
         self.lock = threading.Lock()
@@ -115,7 +117,22 @@ class Admin:
         if (method, path) == ("POST", "/api/end"):
             self.stop_event.set()
             return _json(200, {"ended": True})
-        parts = path.split("/")[2:]     # /api/accounts/<name>[/<action>[/<id>]]
+        if (method, path) == ("GET", "/api/messages"):
+            return _json(200, {"messages": [shown({k: m[k] for k in ("receipt", "received", "topic", "state")})
+                                            for m in self.messages.list()]})
+        parts = path.split("/")[2:]     # /api/messages/<receipt>[/read] or /api/accounts/<name>[/<action>[/<id>]]
+        if path.startswith("/api/messages/") and contact.RECEIPT.fullmatch(parts[1]):
+            action, found = (method, *parts[2:]), None
+            if action == ("GET",):
+                found = self.messages.get(parts[1])
+                found = found and shown(found)
+            elif action == ("POST", "read"):
+                found = self.messages.mark_read(parts[1])
+            elif action == ("DELETE",):
+                found = self.messages.delete(parts[1])
+            if not found:
+                raise HTTPError(404, "there is no such message any more")
+            return _json(200, {"message": found})
         if path.startswith("/api/accounts/") and len(parts) in (2, 3, 4) and users.NAME_RE.match(parts[1]):
             name, action = parts[1], (method, *parts[2:3])
             if name not in users.load(self.cfg.users_file):
@@ -218,6 +235,11 @@ class Admin:
         if values[0] not in [(today + datetime.timedelta(days=n)).isoformat() for n in (-1, 0, 1)]:
             raise ValueError("a check is recorded on the day it is made")
         return values
+
+
+def shown(message):
+    """A message for the page: the topic in words, and characters that hide or reorder text as their numbers."""
+    return {k: contact.TOPICS.get(v, v) if k == "topic" else contact.visible(v) for k, v in message.items()}
 
 
 def _same(given, kept):

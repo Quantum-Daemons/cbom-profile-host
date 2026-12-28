@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Accounts: CBOM Profile Check</title>
+<title>Accounts and messages: CBOM Profile Check</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/theme.js"></script>
@@ -11,7 +11,7 @@
 </head>
 <body>
 <header>
-  <h1>Accounts of CBOM Profile Check</h1>
+  <h1>Accounts and messages of CBOM Profile Check</h1>
   <div class="tools">
     <label for="theme">Theme</label>
     <select id="theme" autocomplete="off">
@@ -42,6 +42,7 @@
   <section aria-labelledby="list-h">
     <h2 id="list-h">Accounts</h2>
     <p id="now" role="status"></p>
+    <p id="messages-new" hidden><a href="#messages-h"></a></p>
     <div class="actions"><button id="again-list" type="button" class="secondary">Look again</button></div>
     <p id="none" class="none" hidden>No account yet.</p>
     <table id="list">
@@ -91,6 +92,31 @@
                aria-describedby="close-hint" required></div>
       <div><button type="submit" class="danger">Close the account</button></div>
     </form>
+  </section>
+
+  <section aria-labelledby="messages-h">
+    <h2 id="messages-h" tabindex="-1">Messages</h2>
+    <p class="hint">From the contact form. Each is deleted 12 months after it was received.</p>
+    <p id="messages-none" class="none" hidden>No message.</p>
+    <table id="messages">
+      <thead><tr><th scope="col">Received (UTC)</th><th scope="col">Topic</th><th scope="col">State</th>
+        <th scope="col">Action</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div id="message" class="box" hidden>
+      <h3 id="message-h" tabindex="-1"></h3>
+      <p class="hint">As the sender typed it; nobody has checked who that is. A character that shows nothing, or turns the text
+        around it, stands here as its number, such as [U+202E].</p>
+      <dl id="message-facts" class="kv"></dl>
+      <p id="message-text" class="message" dir="auto"></p>
+      <div class="actions"><button id="message-read" type="button" class="secondary">Mark as read</button>
+        <button id="message-delete" type="button" class="danger">Delete</button></div>
+      <div id="message-confirm" class="confirm" role="group" aria-labelledby="message-question" hidden>
+        <p id="message-question">Delete this message now? This cannot be undone.</p>
+        <div class="actions"><button id="message-yes" type="button" class="danger">Delete the message</button>
+          <button id="message-no" type="button" class="secondary">Cancel</button></div>
+      </div>
+    </div>
   </section>
 
   <section aria-labelledby="new-h">

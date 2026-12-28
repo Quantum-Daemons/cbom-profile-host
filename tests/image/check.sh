@@ -70,6 +70,23 @@ else
   result=1
 fi
 
+# The contact form: a message is taken, and the count for the operator's daily check says so.
+python3 -I - "http://127.0.0.1:$port/contact" << 'EOF' || result=1
+import re, sys, time, urllib.parse, urllib.request
+page = urllib.request.urlopen(sys.argv[1], timeout=20).read().decode()
+time.sleep(3)
+fields = {"topic": "other", "email": "reader@example.com", "message": "Hello", "made": re.search('name="made" value="(.+?)"', page)[1]}
+sent = urllib.request.urlopen(sys.argv[1], urllib.parse.urlencode(fields).encode(), timeout=20)
+sys.exit("/contact/sent?receipt=" not in sent.url)
+EOF
+count=$(docker exec "$id" python -I -B -m host contact-count)
+if [ "$count" = 1 ]; then
+  echo "PASS the contact form takes a message, and contact-count prints 1"
+else
+  echo "FAIL contact-count printed: $count"
+  result=1
+fi
+
 # The host's daily copy (deploy/backup.sh): it restores to what the service holds, and an old copy goes only after a new one is made.
 mkdir -p "$work/copies" && touch -d "15 days ago" "$work/copies/cbom-profile-host-old.tar.gz"
 copy=$(sh "$repo/deploy/backup.sh" "$id" "$work/copies" 14) || result=1

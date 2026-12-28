@@ -231,7 +231,8 @@ class LoginTests(ServerCase):
     def test_the_page_has_no_inline_script_or_style_and_no_outside_resource(self):
         for path, ctype in (("/", "text/html"), ("/static/app.js", "text/javascript"),
                             ("/static/app.css", "text/css"), ("/static/theme.js", "text/javascript"),
-                            ("/legal", "text/html"), ("/order", "text/html")):
+                            ("/legal", "text/html"), ("/order", "text/html"), ("/contact", "text/html"),
+                            ("/contact/sent?receipt=abcd-2345", "text/html")):
             with self.subTest(path=path):
                 status, headers, body = self.request("GET", path)
                 self.assertEqual(status, 200)

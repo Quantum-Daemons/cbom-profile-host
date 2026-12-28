@@ -89,6 +89,9 @@ class Config:
     account_rate_per_minute: int
     max_connections: int
     shutdown_grace_seconds: int
+    # The contact form, for all senders together
+    contact_per_hour: int
+    contact_per_day: int
     # Billing
     billing: bool
     beta_credits: int
@@ -151,6 +154,8 @@ def from_env(env=None):
         account_rate_per_minute=_int(env, "CBOM_HOST_ACCOUNT_RATE_PER_MINUTE", 30, minimum=1),
         max_connections=_int(env, "CBOM_HOST_MAX_CONNECTIONS", 64, minimum=2),
         shutdown_grace_seconds=_int(env, "CBOM_HOST_SHUTDOWN_GRACE_SECONDS", 8, minimum=0),
+        contact_per_hour=_int(env, "CBOM_HOST_CONTACT_PER_HOUR", 20, minimum=1),
+        contact_per_day=_int(env, "CBOM_HOST_CONTACT_PER_DAY", 100, minimum=1),
         billing=_flag(env, "CBOM_HOST_BILLING", False),
         beta_credits=_int(env, "CBOM_HOST_BETA_CREDITS", 1000, minimum=0),
         ledger_retention_days=_int(env, "CBOM_HOST_LEDGER_RETENTION_DAYS", 2557,

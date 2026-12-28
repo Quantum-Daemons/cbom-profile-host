@@ -1,8 +1,8 @@
 """Daily backup and restore of the data directory (stage 1; no external sends).
 
 backup <data_dir> <archive.tar.gz> writes users, history, accounts, ledger,
-tokens, products and idempotency files to a tar.gz archive and prints its
-SHA-256. restore <archive.tar.gz> <empty_or_new_dir> extracts into a new
+tokens, products, idempotency and contact files to a tar.gz archive and prints
+its SHA-256. restore <archive.tar.gz> <empty_or_new_dir> extracts into a new
 volume and prints what was restored. Only regular files and directories whose
 names stay inside the target are accepted. Run restore against a new volume,
 not over a live data directory.
@@ -15,7 +15,7 @@ import sys
 import tarfile
 import tempfile
 
-KEEP = ("users.json", "accounts.json", "history", "ledger", "products", "idempotency", "fastspring-products.json")
+KEEP = ("users.json", "accounts.json", "history", "ledger", "products", "idempotency", "contact", "fastspring-products.json")
 
 
 def backup(data_dir, archive_path):

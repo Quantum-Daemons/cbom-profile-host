@@ -80,14 +80,18 @@ footer { margin-top: 3rem; padding-top: 0.5rem; border-top: 1px solid var(--soft
 
 /* Forms and buttons */
 .stack { display: grid; gap: 1rem; max-width: 36rem; }
+.stack h2 { font-size: 1.1rem; line-height: 1.35; }
 .files { display: grid; gap: 1rem; }
 .wide { grid-column: 1 / -1; }
 .field { display: grid; gap: 0.4rem; align-content: start; min-width: 0; }
 label { font-weight: 600; }
 .hint { color: var(--muted); margin: 0; font-size: 0.95rem; }
+.field .error { margin: 0; }
 input, select, textarea { font: inherit; color: inherit; max-width: 100%; background: var(--bg); }
 input:not([type=file], [type=checkbox]), textarea, .field select { width: 100%; padding: 0.5rem; border: 1px solid var(--line);
                                                                   border-radius: 0.25rem; }
+.field [aria-invalid=true] { border: 2px solid var(--danger); }
+.trap { display: none; }  /* only automatic senders fill it (host/contact.py) */
 .check input { width: 1.25rem; height: 1.25rem; vertical-align: text-bottom; accent-color: var(--accent); }
 .check a { display: inline-block; }
 input[type=file] { width: 100%; padding: 0.25rem 0; }
@@ -148,6 +152,7 @@ pre {
   white-space: pre; font-size: 0.85rem; line-height: 1.4;
 }
 .none { color: var(--muted); font-style: italic; }
+.message { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Tables */
 table { border-collapse: collapse; width: 100%; margin: 0.75rem 0; }

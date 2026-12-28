@@ -7,6 +7,8 @@ const regions = new Intl.DisplayNames(["en"], { type: "region" });
 const countryName = (code) => code ? regions.of(code) : "no country yet";
 let state = null;       // the last answer of GET /api/accounts
 let open = "";          // the name of the account shown in full
+let messages = [];      // the last answer of GET /api/messages
+let message = null;     // the message shown in full
 
 function el(tag, text, label) {
   const e = document.createElement(tag);
@@ -136,6 +138,43 @@ function drawOne() {
   }));
 }
 
+function drawMessages() {
+  const fresh = messages.filter((m) => m.state === "new").length;
+  byId("messages-new").hidden = fresh === 0;
+  byId("messages-new").firstElementChild.textContent = fresh + (fresh === 1 ? " new message" : " new messages");
+  byId("messages-none").hidden = messages.length > 0;
+  byId("messages").hidden = messages.length === 0;
+  byId("messages").tBodies[0].replaceChildren(...messages.map((m) => {
+    const row = el("tr"), last = el("td", undefined, "Action");
+    last.append(button("Open " + m.receipt, "secondary", () => act(async () => {
+      message = (await call("GET", "/api/messages/" + m.receipt)).message;
+      drawMessage();
+      byId("message-h").focus();
+      byId("message").scrollIntoView();
+    })));
+    row.append(el("td", received(m), "Received (UTC)"), el("td", m.topic, "Topic"), el("td", m.state === "new" ? "New" : "Read", "State"), last);
+    return row;
+  }));
+}
+
+const received = (m) => m.received.slice(0, 16).replace("T", " ");
+
+function drawMessage() {
+  byId("message").hidden = !message;
+  byId("message-confirm").hidden = true;
+  if (!message) return;
+  byId("message-h").textContent = "Message " + message.receipt;
+  const facts = [["Received", received(message) + " UTC"], ["Topic", message.topic], ["Email", message.email], ["Name", message.name],
+    ["Organization", message.organization], ["Country", message.country]];
+  byId("message-facts").replaceChildren(...facts.filter(([, v]) => v).flatMap(([k, v]) => {
+    const value = el("dd", v);
+    value.dir = "auto";
+    return [el("dt", k), value];
+  }));
+  byId("message-text").textContent = message.message;
+  byId("message-read").hidden = message.state === "read";
+}
+
 // Empty fields for a check, for the form with this prefix; the list's version and the checker stay from the last one.
 function checkFields(prefix) {
   const box = byId("check").content.firstElementChild.cloneNode(true);
@@ -161,11 +200,13 @@ function readCheck(prefix) {
 
 async function load() {
   state = await call("GET", "/api/accounts");
+  messages = (await call("GET", "/api/messages")).messages;
   if (byId("new-country").options.length === 0) {
     byId("new-country").append(...[["", "Choose one"], ...state.countries.map((c) => [c, countryName(c)])
       .sort((x, y) => x[1].localeCompare(y[1], "en"))].map(([v, t]) => { const o = el("option", t); o.value = v; return o; }));
   }
   draw();
+  drawMessages();
 }
 
 function onSubmit(id, fn) {
@@ -232,6 +273,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
   byId("again-list").addEventListener("click", () => act(load));
+  byId("message-read").addEventListener("click", () => act(async () => {
+    await call("POST", `/api/messages/${message.receipt}/read`);
+    message.state = "read";
+    drawMessage();
+    byId("message-h").focus();
+    await load();
+  }));
+  byId("message-delete").addEventListener("click", () => { byId("message-confirm").hidden = false; byId("message-no").focus(); });
+  byId("message-no").addEventListener("click", () => { byId("message-confirm").hidden = true; byId("message-delete").focus(); });
+  byId("message-yes").addEventListener("click", () => act(async () => {
+    await call("DELETE", "/api/messages/" + message.receipt);
+    message = null;
+    drawMessage();
+    await load();
+    byId("messages-h").focus();
+  }));
   byId("made-done").addEventListener("click", () => { byId("made-text").value = ""; byId("made").hidden = true; });
   byId("end").addEventListener("click", () => act(async () => {
     await call("POST", "/api/end");
