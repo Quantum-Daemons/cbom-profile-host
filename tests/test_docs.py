@@ -4,6 +4,7 @@ of the submodule is seen in them too."""
 import json
 import os
 import re
+import subprocess
 import unittest
 
 import helpers
@@ -43,3 +44,20 @@ class SettingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AddressTests(unittest.TestCase):
+    ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
+
+    def test_no_file_holds_an_email_address(self):
+        """Contact is by the form. Addresses in examples use a reserved name (RFC 2606)."""
+        listed = subprocess.run(["git", "-C", helpers.REPO, "ls-files", "-z"], capture_output=True, check=False)
+        if listed.returncode:
+            self.skipTest("not a git checkout")
+        found = []
+        for name in filter(None, listed.stdout.decode().split("\0")):
+            path = os.path.join(helpers.REPO, name)
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    found += [name for m in self.ADDRESS.findall(fh.read()) if "example" not in m.split("@")[1].split(".")]
+        self.assertEqual(found, [], "an email address in these files")
